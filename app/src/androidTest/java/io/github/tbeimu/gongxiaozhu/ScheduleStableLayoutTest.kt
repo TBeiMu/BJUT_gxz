@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.tbeimu.gongxiaozhu.data.NetworkMode
 import io.github.tbeimu.gongxiaozhu.network.*
 import io.github.tbeimu.gongxiaozhu.schedule.*
 import io.github.tbeimu.gongxiaozhu.ui.GongXiaoZhuTheme
@@ -82,7 +83,7 @@ class ScheduleStableLayoutTest {
             }
             val mode = if (week) "week" else "today"
             capture("$mode-$fontScale-resting")
-            val running = LoginUiState(running = true, wifiConnected = true, taskId = "fictional-$mode")
+            val running = LoginUiState(running = true, wifiConnected = true, mode = NetworkMode.PUBLIC_WIFI, taskId = "fictional-$mode")
             compose.runOnUiThread { notice.update(running) }; runCurrent()
             compose.onNodeWithText("正在登录校园网").assertIsDisplayed()
             verify("正在登录")

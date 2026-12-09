@@ -13,6 +13,8 @@ data class LoginDiagnostic(val step: LoginStep, val elapsedMs: Long, val result:
 internal class DiagnosticPortalTransport(private val delegate: PortalTransport, private val report: (LoginDiagnostic) -> Unit) : PortalTransport {
     override suspend fun execute(request: PortalRequest): String = measure(LoginStep.valueOf(request.endpoint.name)) { delegate.execute(request) }
     override suspend fun hasIpv4Internet(): Boolean = measure(LoginStep.INTERNET) { delegate.hasIpv4Internet() }
+    override suspend fun hasIpv4Internet(onConfirmed: () -> Unit): Boolean =
+        measure(LoginStep.INTERNET) { delegate.hasIpv4Internet(onConfirmed) }
     private suspend fun <T> measure(step: LoginStep, block: suspend () -> T): T {
         val started = System.nanoTime()
         var result = LoginStepResult.FAILED

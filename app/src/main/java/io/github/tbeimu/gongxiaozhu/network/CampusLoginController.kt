@@ -119,7 +119,7 @@ class CampusLoginController(
         val current = Attempt(UUID.randomUUID().toString(), selected, accountId, mode)
         attempt = current
         mutable.value = LoginUiState(true, "正在启动认证，可切换到后台…", true,
-            taskId = current.id, wifiSnapshotKnown = true)
+            mode = current.mode, taskId = current.id, wifiSnapshotKnown = true)
         job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 withTimeout(LOGIN_TASK_TIMEOUT_MS) {
@@ -134,6 +134,13 @@ class CampusLoginController(
                             scope.launch {
                                 if (owns(current) && current.confirmedResult == null && state.value.outcome == null) {
                                     mutable.value = state.value.copy(message = message)
+                                }
+                            }
+                        }
+                        override fun modeIdentified(mode: NetworkMode) {
+                            scope.launch {
+                                if (owns(current) && state.value.outcome == null) {
+                                    mutable.value = state.value.copy(mode = mode)
                                 }
                             }
                         }

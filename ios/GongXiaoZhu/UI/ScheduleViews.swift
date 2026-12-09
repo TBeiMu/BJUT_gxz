@@ -71,7 +71,15 @@ struct ScheduleHome: View {
                 } label: { Image(systemName: "plus").font(.title3).frame(width: 44, height: 44).background(.white.opacity(0.5), in: Circle()) }.accessibilityLabel("课表操作")
             }
             TimelineView(.periodic(from: .now, by: 60)) { context in Text(ShanghaiClock.format(context.date, "M 月 d 日 EEEE")).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
-            ZStack(alignment: .topLeading) { Text("校园网连接状态\n已为连接提示预留位置").lineLimit(2).hidden().accessibilityHidden(true); HStack(alignment: .top) { Text(app.campusMessage).lineLimit(2); BrandLoader(size: 16, motion: .signal).opacity(app.campusRunning ? 1 : 0).accessibilityHidden(!app.campusRunning) } }.font(.caption).foregroundStyle(.secondary).frame(minHeight: 32, alignment: .topLeading)
+            ZStack(alignment: .topLeading) {
+                Text("校园网连接状态\n已为连接提示预留位置").lineLimit(2).hidden().accessibilityHidden(true)
+                HStack(alignment: .top) {
+                    Text(app.campusConfirmed ? "校园网已连接" : app.campusMessage).lineLimit(2)
+                    BrandLoader(size: 16, motion: .signal)
+                        .opacity(app.campusRunning && !app.campusConfirmed ? 1 : 0)
+                        .accessibilityHidden(!app.campusRunning || app.campusConfirmed)
+                }
+            }.font(.caption).foregroundStyle(.secondary).frame(minHeight: 32, alignment: .topLeading)
         }.padding(.horizontal, 22).padding(.top, 10)
     }
     @ViewBuilder private func today(_ week: ScheduleWeek) -> some View {

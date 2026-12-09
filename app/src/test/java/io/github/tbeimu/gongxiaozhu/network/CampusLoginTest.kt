@@ -71,7 +71,7 @@ class CampusLoginTest {
         val transport = Script("<html>ordinary router</html>", offline, online, online)
         val result = CampusLogin().login(transport, NetworkMode.AUTO, { account }, {})
         assertTrue(result.completed); assertEquals(NetworkMode.DORM_WIFI, result.mode)
-        assertEquals(1, transport.connectivityChecks)
+        assertEquals(2, transport.connectivityChecks)
         assertEquals(listOf(PortalEndpoint.PUBLIC_STATUS, PortalEndpoint.DORM_STATUS, PortalEndpoint.DORM_LOGIN, PortalEndpoint.DORM_STATUS), transport.endpoints)
     }
 
@@ -113,6 +113,7 @@ class CampusLoginTest {
         val transport = Script(offline, online, offline)
         val result = CampusLogin().login(transport, NetworkMode.DORM_WIFI, { account }, {})
         assertFalse(result.completed); assertEquals(PortalProblem.UNCONFIRMED.hint, result.message)
+        assertEquals(2, transport.connectivityChecks)
         assertEquals(listOf(PortalEndpoint.DORM_STATUS, PortalEndpoint.DORM_LOGIN, PortalEndpoint.DORM_STATUS), transport.endpoints)
     }
 

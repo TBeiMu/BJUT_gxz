@@ -1,5 +1,6 @@
 package io.github.tbeimu.gongxiaozhu.network
 
+import io.github.tbeimu.gongxiaozhu.data.NetworkMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
@@ -7,7 +8,7 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CampusConnectionNoticeTest {
-    private val running = LoginUiState(running = true, wifiConnected = true, taskId = "fake-task")
+    private val running = LoginUiState(running = true, wifiConnected = true, mode = NetworkMode.PUBLIC_WIFI, taskId = "fake-task")
     private val success = running.copy(running = false, completed = true)
 
     @Test fun inProgressTitleChangesToSuccessThenExpiresOnce() = runTest {

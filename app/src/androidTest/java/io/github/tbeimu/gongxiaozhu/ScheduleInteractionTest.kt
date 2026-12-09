@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import io.github.tbeimu.gongxiaozhu.data.NetworkMode
 import io.github.tbeimu.gongxiaozhu.network.*
 import io.github.tbeimu.gongxiaozhu.schedule.*
 import io.github.tbeimu.gongxiaozhu.ui.*
@@ -128,7 +129,7 @@ class ScheduleInteractionTest {
     @Test fun threeAndAHalfSecondWaitUsesOnlyOneSecondTimeoutWithoutMovingGridAndLateSuccessWorks() {
         val testScope = TestScope()
         val notice = CampusConnectionNotice(testScope.backgroundScope)
-        val running = LoginUiState(running = true, wifiConnected = true, taskId = "fake-slow-task")
+        val running = LoginUiState(running = true, wifiConnected = true, mode = NetworkMode.PUBLIC_WIFI, taskId = "fake-slow-task")
         try {
             compose.setContent { GongXiaoZhuTheme {
                 ScheduleScreen(state(), Modifier, {}, {}, {}, {}, todayProvider = { monday }, connectionNotice = notice)

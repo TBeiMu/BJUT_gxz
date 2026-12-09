@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import io.github.tbeimu.gongxiaozhu.data.AccountDraft
 import io.github.tbeimu.gongxiaozhu.data.NetworkMode
 import io.github.tbeimu.gongxiaozhu.network.*
 import io.github.tbeimu.gongxiaozhu.schedule.*
@@ -26,7 +27,7 @@ import org.junit.Test
 class CampusTitleImmediateTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val monday = LocalDate.of(2026, 11, 2)
-    private val running = LoginUiState(running = true, wifiConnected = true, taskId = "fictional-immediate-task")
+    private val running = LoginUiState(running = true, wifiConnected = true, mode = NetworkMode.PUBLIC_WIFI, taskId = "fictional-immediate-task")
     private fun show(notice: CampusConnectionNotice) {
         val identity = ScheduleIdentity("fictional-title-student")
         val week = ScheduleWeek(1, (0L..6L).map { monday.plusDays(it).toString() }, emptyList())
@@ -144,5 +145,42 @@ class CampusTitleImmediateTest {
         assertTrue(cleaned); assertFalse(controller.state.value.running); assertTrue(controller.state.value.completed)
         compose.onNodeWithText("校园网已连接").assertDoesNotExist()
         compose.onNodeWithTag("schedule_week_title").assertTextContains("第 1 周")
+    }
+
+    @Test fun dormVerificationAfterTitleDeadlineGoesDirectlyFromConnectingToConnected() = runTest {
+        var statusReads = 0; var internetChecks = 0; var submissions = 0
+        val starts = mutableListOf<String>()
+        val transport = object : PortalTransport {
+            override suspend fun execute(request: PortalRequest): String = when (request.endpoint) {
+                PortalEndpoint.DORM_STATUS -> if (++statusReads == 1) "{\"result\":0}" else awaitCancellation()
+                PortalEndpoint.DORM_LOGIN -> { submissions++; "{\"result\":1}" }
+                else -> error("Unexpected credential destination")
+            }
+            override suspend fun hasIpv4Internet(): Boolean {
+                if (++internetChecks == 1) return false
+                delay(3800); return true
+            }
+        }
+        val controller = CampusLoginController(backgroundScope, CampusLogin(), {
+            AccountDraft(label = "虚构账号", username = "fictional-dorm", password = "{{SECRET_ub780mxn}}")
+        }, starts::add, {})
+        val notice = CampusConnectionNotice(backgroundScope)
+        backgroundScope.launch { controller.state.collect(notice::update) }
+        show(notice)
+        val original = compose.onNodeWithTag("week_grid_1").fetchSemanticsNode().boundsInRoot
+        compose.runOnUiThread {
+            controller.configure(true, false, NetworkMode.DORM_WIFI, "fictional-title-account")
+            controller.wifiChanged(WifiConnection("fictional-title-wifi", transport))
+            controller.enterForeground(); controller.login(); check(controller.serviceStarted(starts.single()))
+        }
+        runCurrent(); compose.waitForIdle()
+        advanceTimeBy(3500); runCurrent(); compose.waitForIdle()
+        compose.onNodeWithText("正在登录校园网").assertIsDisplayed()
+        compose.onNodeWithText("登录超时").assertDoesNotExist()
+        advanceTimeBy(300); runCurrent(); compose.waitForIdle()
+        compose.onNodeWithText("校园网已连接").assertIsDisplayed()
+        compose.onNodeWithText("登录超时").assertDoesNotExist()
+        assertEquals(original, compose.onNodeWithTag("week_grid_1").fetchSemanticsNode().boundsInRoot)
+        assertEquals(1, submissions)
     }
 }

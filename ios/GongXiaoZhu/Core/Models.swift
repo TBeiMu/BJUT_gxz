@@ -2,8 +2,8 @@ import Foundation
 
 enum AppInfo {
     static let name = "工小助"
-    static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.5.9"
-    static let build = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "40") ?? 40
+    static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.1"
+    static let build = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "42") ?? 42
     static let repository = URL(string: "https://github.com/TBeiMu/BJUT_gxz")!
 }
 

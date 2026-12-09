@@ -65,9 +65,9 @@ class ConfirmedLoginCleanupTest {
         }
     }
 
-    @Test fun aLateConfirmationImmediatelyReplacesTimeoutWhileCleanupContinues() = runTest {
+    @Test fun aLateDormStatusKeepsConnectingUntilConfirmedWhileCleanupContinues() = runTest {
         val f = Fixture(backgroundScope, confirmedAt = 3800); f.start(); runCurrent()
-        advanceTimeBy(3500); runCurrent(); assertEquals(CampusTitlePhase.TIMED_OUT, f.notice.state.value?.phase)
+        advanceTimeBy(3500); runCurrent(); assertEquals(CampusTitlePhase.CONNECTING, f.notice.state.value?.phase)
         advanceTimeBy(300); runCurrent()
         assertEquals(CampusTitlePhase.CONNECTED, f.notice.state.value?.phase)
         assertTrue(f.controller.state.value.running); assertFalse(f.cleaned)

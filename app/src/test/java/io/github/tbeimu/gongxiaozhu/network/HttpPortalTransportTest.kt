@@ -5,10 +5,14 @@ import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -129,18 +133,27 @@ class HttpPortalTransportTest {
         assertEquals(0, server.requestCount)
     }
 
-    @Test fun successfulProbeCancelsOtherProbeWaitingInDns() = runBlocking {
-        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
-        var cancelled = false
+    @Test fun successfulProbePublishesConfirmationBeforeCancelledDnsFinishes() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val confirmed = CompletableDeferred<Unit>()
+        val cleaning = CompletableDeferred<Unit>()
+        val finishCleanup = CompletableDeferred<Unit>()
         val dns = NetworkDns { host ->
             if (host.contains("hicloud")) {
                 started.complete(Unit)
-                try { kotlinx.coroutines.awaitCancellation() } finally { cancelled = true }
+                try { awaitCancellation() } finally {
+                    withContext(NonCancellable) { cleaning.complete(Unit); finishCleanup.await() }
+                }
             } else { started.await(); testDns.lookup(host) }
         }
         server.enqueue(MockResponse().setResponseCode(204))
-        assertTrue(withTimeout(2000) { HttpPortalTransport(client, client, dns).hasIpv4Internet() })
-        assertTrue(cancelled)
+        val checker = DiagnosticPortalTransport(HttpPortalTransport(client, client, dns), {})
+        val pending = async { checker.hasIpv4Internet { confirmed.complete(Unit) } }
+        try {
+            withTimeout(2000) { cleaning.await() }
+            assertTrue(confirmed.isCompleted); assertFalse(pending.isCompleted)
+        } finally { finishCleanup.complete(Unit) }
+        assertTrue(withTimeout(2000) { pending.await() })
         assertEquals(1, server.requestCount)
     }
 

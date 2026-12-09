@@ -6,12 +6,24 @@ struct CampusResult: Sendable {
     var completed = false
     var needsChoice = false
 }
-private struct CampusProbe: Sendable { var mode: NetworkMode; var status: Bool?; var internet: Bool?; var result: CampusResult? }
+private enum CampusProbe: Sendable {
+    case status(NetworkMode, Bool?)
+    case internet(Bool)
+}
 private final class CampusConfirmation: @unchecked Sendable {
     private let lock = NSLock()
     private var result: CampusResult?
+    private var recheckNeeded = false
     var current: CampusResult? { lock.withLock { result } }
-    func record(_ result: CampusResult) { lock.withLock { if self.result == nil { self.result = result } } }
+    var needsDormRecheck: Bool { lock.withLock { recheckNeeded } }
+    func setDormRecheckNeeded(_ needed: Bool) { lock.withLock { recheckNeeded = needed } }
+    func record(_ result: CampusResult) -> Bool {
+        lock.withLock {
+            guard self.result == nil else { return false }
+            self.result = result
+            return true
+        }
+    }
 }
 
 enum CampusAuthentication {
@@ -31,89 +43,110 @@ enum CampusAuthentication {
         guard (200...299).contains(response.status) else { throw response.status >= 300 && response.status < 400 ? AppError.address : AppError.connection }
         return try parse(response.text())
     }
-    static func ipv4Internet(_ transport: NetworkTransport) async -> Bool {
+    private static let ipv4Addresses = ["https://connectivitycheck.platform.hicloud.com/generate_204", "https://connect.rom.miui.com/generate_204"]
+    private static func ipv4Probe(_ address: String, transport: NetworkTransport) async -> Bool {
+        do {
+            let response = try await withDeadline(4) {
+                try await transport.request(URL(string: address)!, purpose: .connectivity, timeout: 4, limit: 4096, ipv4: true)
+            }
+            return response.status == 204
+        } catch { return false }
+    }
+    private static func ipv4Internet(_ transport: NetworkTransport, onConfirmed: @escaping @Sendable () async -> Void) async {
         await withTaskGroup(of: Bool.self) { group in
-            for address in ["https://connectivitycheck.platform.hicloud.com/generate_204", "https://connect.rom.miui.com/generate_204"] {
-                group.addTask {
-                    do { let response = try await withDeadline(4) { try await transport.request(URL(string: address)!, purpose: .connectivity, timeout: 4, limit: 4096, ipv4: true) }; return response.status == 204 }
-                    catch { return false }
-                }
+            for address in ipv4Addresses {
+                group.addTask { await ipv4Probe(address, transport: transport) }
             }
             defer { group.cancelAll() }
-            for await result in group { if result { return true } }
-            return false
+            for await online in group where online { await onConfirmed(); return }
         }
     }
     private static func authenticated(_ mode: NetworkMode, internet: Bool = false) -> CampusResult {
         CampusResult(message: internet ? "宿舍 WiFi 已联网（IPv4 已验证），无需重复登录" : (mode == .publicWifi ? "公共 WiFi 已认证，无需重复登录" : "宿舍 WiFi 已认证，无需重复登录"), mode: mode, completed: true)
     }
+    private static func publish(_ result: CampusResult, confirmation: CampusConfirmation,
+                                confirmed: @Sendable (CampusResult) async -> Void) async {
+        if !Task.isCancelled && confirmation.record(result) { await confirmed(result) }
+    }
     static func login(transport: NetworkTransport, mode: NetworkMode, credentials: @escaping @Sendable () async throws -> CampusAccount?,
                       progress: @escaping @Sendable (String) async -> Void, confirmed: @escaping @Sendable (CampusResult) async -> Void) async -> CampusResult {
         let confirmation = CampusConfirmation()
-        var recognizedDorm = false
-        var selected: NetworkMode? = mode == .auto ? nil : mode
+        let result: CampusResult
         do {
-            let result = try await withDeadline(60) {
+            result = try await withDeadline(60) {
                 await progress("正在检查校园认证状态…")
-                var probes: [CampusProbe] = []
                 if mode == .auto {
+                    var recognized: [NetworkMode] = []
                     let early = await withTaskGroup(of: CampusProbe.self, returning: CampusResult?.self) { group in
                         for probeMode in [NetworkMode.publicWifi, .dormWifi] {
                             group.addTask {
                                 let status = try? await Self.status(probeMode == .publicWifi ? publicStatus : dormStatus, transport: transport)
-                                let online = probeMode == .dormWifi && status == false ? await ipv4Internet(transport) : nil
-                                return CampusProbe(mode: probeMode, status: status, internet: online,
-                                                   result: status == true ? authenticated(probeMode) : (online == true ? authenticated(.dormWifi, internet: true) : nil))
+                                return .status(probeMode, status)
                             }
                         }
                         defer { group.cancelAll() }
                         for await probe in group {
-                            if let result = probe.result {
-                                confirmation.record(result); await confirmed(result)
-                                return result
+                            let result: CampusResult
+                            switch probe {
+                            case .status(let probeMode, let online):
+                                guard let online else { continue }
+                                if !online {
+                                    recognized.append(probeMode)
+                                    if probeMode == .dormWifi {
+                                        for address in ipv4Addresses {
+                                            group.addTask { .internet(await ipv4Probe(address, transport: transport)) }
+                                        }
+                                    }
+                                    continue
+                                }
+                                result = authenticated(probeMode)
+                            case .internet(true): result = authenticated(.dormWifi, internet: true)
+                            case .internet(false): continue
                             }
-                            probes.append(probe)
+                            await publish(result, confirmation: confirmation, confirmed: confirmed)
+                            return result
                         }
                         return nil
                     }
                     if let early { return early }
-                    let valid = probes.filter { $0.status != nil }
-                    if valid.count == 2 { return CampusResult(message: "公共与宿舍认证端点均返回有效状态，请选择当前 WiFi 类型后手动登录", needsChoice: true) }
-                    guard let probe = valid.first else { return CampusResult(message: "未识别到校园认证服务，请确认校园 WiFi 或手动选择网络类型") }
-                    return try await authenticate(transport, mode: probe.mode, preflight: probe.status, internet: probe.internet,
+                    if recognized.count == 2 { return CampusResult(message: "公共与宿舍认证端点均返回有效状态，请选择当前 WiFi 类型后手动登录", needsChoice: true) }
+                    guard let selected = recognized.first else { return CampusResult(message: "未识别到校园认证服务，请确认校园 WiFi 或手动选择网络类型") }
+                    return try await authenticate(transport, mode: selected, preflight: false,
                                                   credentials: credentials, progress: progress, confirmation: confirmation, confirmed: confirmed)
                 }
-                return try await authenticate(transport, mode: mode, preflight: nil, internet: nil, credentials: credentials,
+                return try await authenticate(transport, mode: mode, preflight: nil, credentials: credentials,
                                               progress: progress, confirmation: confirmation, confirmed: confirmed)
             }
-            selected = result.mode
-            recognizedDorm = result.mode == .dormWifi
-            if result.completed { return result }
-            if recognizedDorm && transport.lease.isValid {
-                if await ipv4Internet(transport) { let online = authenticated(.dormWifi, internet: true); confirmation.record(online); await confirmed(online); return online }
-            }
-            return result
         } catch {
-            if let existing = confirmation.current { return existing }
-            if selected == .dormWifi, transport.lease.isValid, await ipv4Internet(transport) {
-                let online = authenticated(.dormWifi, internet: true); await confirmed(online); return online
-            }
-            return CampusResult(message: safeMessage(error), mode: selected)
+            result = CampusResult(message: safeMessage(error), mode: confirmation.needsDormRecheck ? .dormWifi : (mode == .auto ? nil : mode))
         }
+        if confirmation.current == nil && confirmation.needsDormRecheck && transport.lease.isValid && !Task.isCancelled {
+            await progress("正在通过当前 WiFi 复核 IPv4 联网状态…")
+            await ipv4Internet(transport) {
+                await publish(authenticated(.dormWifi, internet: true), confirmation: confirmation, confirmed: confirmed)
+            }
+        }
+        return confirmation.current ?? result
     }
-    private static func authenticate(_ transport: NetworkTransport, mode: NetworkMode, preflight: Bool?, internet: Bool?,
+    private static func authenticate(_ transport: NetworkTransport, mode: NetworkMode, preflight: Bool?,
                                      credentials: @escaping @Sendable () async throws -> CampusAccount?,
                                      progress: @escaping @Sendable (String) async -> Void,
                                      confirmation: CampusConfirmation, confirmed: @escaping @Sendable (CampusResult) async -> Void) async throws -> CampusResult {
         let online: Bool
         if let preflight { online = preflight } else { online = try await status(mode == .publicWifi ? publicStatus : dormStatus, transport: transport) }
         if online {
-            let result = authenticated(mode); confirmation.record(result); await confirmed(result); return result
+            let result = authenticated(mode)
+            await publish(result, confirmation: confirmation, confirmed: confirmed)
+            return result
         }
         if mode == .dormWifi {
-            let connected: Bool
-            if let internet { connected = internet } else { connected = await ipv4Internet(transport) }
-            if connected { let result = authenticated(.dormWifi, internet: true); confirmation.record(result); await confirmed(result); return result }
+            confirmation.setDormRecheckNeeded(true)
+            if preflight == nil {
+                await ipv4Internet(transport) {
+                    await publish(authenticated(.dormWifi, internet: true), confirmation: confirmation, confirmed: confirmed)
+                }
+                if let result = confirmation.current { return result }
+            }
         }
         try transport.lease.requireValid(); try Task.checkCancellation()
         guard let account = try await credentials() else { return CampusResult(message: "请先添加并设置默认校园网账号", mode: mode) }
@@ -132,8 +165,40 @@ enum CampusAuthentication {
         let response = try await transport.request(Addresses.query(endpoint, fields), purpose: .portal, timeout: 8, limit: 128 * 1024)
         guard (200...299).contains(response.status) else { throw AppError.connection }
         guard try parse(response.text()) else { throw AppError.validation("认证未通过，请检查默认账号、密码或账号状态后手动重试") }
-        guard try await status(mode == .publicWifi ? publicStatus : dormStatus, transport: transport) else { throw AppError.validation("认证已提交，但状态未确认，请稍后手动重试检查状态") }
-        let result = CampusResult(message: mode == .publicWifi ? "公共 WiFi 认证成功" : "宿舍 WiFi 认证成功", mode: mode, completed: true)
-        confirmation.record(result); await confirmed(result); return result
+        if mode == .dormWifi { return await verifyDormLogin(transport, confirmation: confirmation, confirmed: confirmed) }
+        guard try await status(publicStatus, transport: transport) else { throw AppError.validation("认证已提交，但状态未确认，请稍后手动重试检查状态") }
+        let result = CampusResult(message: "公共 WiFi 认证成功", mode: mode, completed: true)
+        await publish(result, confirmation: confirmation, confirmed: confirmed)
+        return result
+    }
+    private static func verifyDormLogin(_ transport: NetworkTransport, confirmation: CampusConfirmation,
+                                        confirmed: @escaping @Sendable (CampusResult) async -> Void) async -> CampusResult {
+        await withTaskGroup(of: CampusResult?.self) { group in
+            group.addTask {
+                do {
+                    guard try await status(dormStatus, transport: transport) else {
+                        throw AppError.validation("认证已提交，但状态未确认，请稍后手动重试检查状态")
+                    }
+                    return CampusResult(message: "宿舍 WiFi 认证成功", mode: .dormWifi, completed: true)
+                } catch { return CampusResult(message: safeMessage(error), mode: .dormWifi) }
+            }
+            for address in ipv4Addresses {
+                group.addTask {
+                    await ipv4Probe(address, transport: transport) ? authenticated(.dormWifi, internet: true) : nil
+                }
+            }
+            defer { group.cancelAll() }
+            var failure = CampusResult(message: safeMessage(AppError.connection), mode: .dormWifi)
+            for await candidate in group {
+                guard let candidate else { continue }
+                if candidate.completed {
+                    await publish(candidate, confirmation: confirmation, confirmed: confirmed)
+                    return candidate
+                }
+                failure = candidate
+            }
+            if !Task.isCancelled { confirmation.setDormRecheckNeeded(false) }
+            return failure
+        }
     }
 }

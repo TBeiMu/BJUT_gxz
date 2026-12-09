@@ -39,6 +39,7 @@ fun interface PortalTransport {
 
     /** Credential-free external check, through the same physical WiFi and IPv4 only. */
     suspend fun hasIpv4Internet(): Boolean = false
+    suspend fun hasIpv4Internet(onConfirmed: () -> Unit): Boolean = hasIpv4Internet().also { if (it) onConfirmed() }
 }
 
 enum class PortalProblem(val hint: String) {
@@ -83,7 +84,9 @@ class HttpPortalTransport(private val calls: Call.Factory, private val ipv4Calls
         return executeHttp(builder.build(), calls)
     }
 
-    override suspend fun hasIpv4Internet(): Boolean = coroutineScope {
+    override suspend fun hasIpv4Internet(): Boolean = hasIpv4Internet {}
+
+    override suspend fun hasIpv4Internet(onConfirmed: () -> Unit): Boolean = coroutineScope {
         val client = ipv4Calls ?: return@coroutineScope false
         val dns = ipv4Dns ?: return@coroutineScope false
         val results = Channel<Boolean>(IPV4_CHECK_URLS.size)
@@ -108,7 +111,12 @@ class HttpPortalTransport(private val calls: Call.Factory, private val ipv4Calls
             results.send(online)
         } }
         try {
-            repeat(jobs.size) { if (results.receive()) return@coroutineScope true }
+            repeat(jobs.size) {
+                if (results.receive()) {
+                    onConfirmed()
+                    return@coroutineScope true
+                }
+            }
             false
         } finally { jobs.forEach { it.cancel() }; results.close() }
     }

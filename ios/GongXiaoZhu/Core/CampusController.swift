@@ -7,6 +7,7 @@ extension AppState {
             let route = try network.route(.wifiOnly); let transport = NetworkTransport(route: route)
             let accountID = accounts.defaultAccountID; let mode = accounts.settings.networkMode; let repository = accountStore
             campusTransport = transport; campusRunning = true; campusConfirmed = false; campusNeedsChoice = false
+            campusMessage = "正在检查校园认证状态…"
             WorkLifetime.shared.begin("campus", title: "校园网认证") { [weak self] in self?.cancelCampus() }
             campusTask = Task {
                 let result = await CampusAuthentication.login(transport: transport, mode: mode, credentials: {

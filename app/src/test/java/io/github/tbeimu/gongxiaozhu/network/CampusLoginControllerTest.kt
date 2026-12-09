@@ -26,8 +26,8 @@ class CampusLoginControllerTest {
         var blocked = false
         val controller = CampusLoginController(scope, authenticator, credentials, { starts += it }, { blocked = true })
         fun start(): String = starts.last().also { check(controller.serviceStarted(it)) }
-        fun ready(wifi: WifiConnection, automatic: Boolean = true) {
-            controller.configure(true, automatic, NetworkMode.AUTO, "demo-1")
+        fun ready(wifi: WifiConnection, automatic: Boolean = true, mode: NetworkMode = NetworkMode.AUTO) {
+            controller.configure(true, automatic, mode, "demo-1")
             controller.wifiChanged(wifi)
             controller.enterForeground()
         }
@@ -213,7 +213,7 @@ class CampusLoginControllerTest {
         val notice = CampusConnectionNotice(backgroundScope)
         notice.setVisible(true)
         backgroundScope.launch { f.controller.state.collect { notice.update(it) } }
-        f.ready(wifi); f.start(); runCurrent()
+        f.ready(wifi, mode = NetworkMode.PUBLIC_WIFI); f.start(); runCurrent()
         advanceTimeBy(CAMPUS_TITLE_WAIT_MS); runCurrent()
         assertEquals(CampusTitlePhase.TIMED_OUT, notice.state.value?.phase)
         assertTrue(f.controller.state.value.running); assertEquals(1, calls)
@@ -259,7 +259,7 @@ class CampusLoginControllerTest {
         val notice = CampusConnectionNotice(backgroundScope)
         notice.setVisible(true)
         backgroundScope.launch { f.controller.state.collect { notice.update(it) } }
-        f.ready(wifi); f.start(); runCurrent()
+        f.ready(wifi, mode = NetworkMode.PUBLIC_WIFI); f.start(); runCurrent()
         advanceTimeBy(CAMPUS_TITLE_WAIT_MS); runCurrent()
         assertEquals(CampusTitlePhase.TIMED_OUT, notice.state.value?.phase)
         assertTrue(f.controller.state.value.running); assertNull(f.controller.state.value.outcome)
@@ -273,5 +273,20 @@ class CampusLoginControllerTest {
         assertEquals(LoginTaskOutcome.TIMED_OUT, f.controller.state.value.outcome)
         assertNull(notice.state.value)
         assertEquals(1, calls)
+    }
+
+    @Test fun dormTitleShowsTimeoutOnlyWhenTaskActuallyTimesOut() = runTest {
+        val fixture = Fixture(backgroundScope, CampusAuthenticator { _, _, _, _ -> awaitCancellation() })
+        val notice = CampusConnectionNotice(backgroundScope)
+        notice.setVisible(true)
+        backgroundScope.launch { fixture.controller.state.collect(notice::update) }
+        fixture.ready(wifi, mode = NetworkMode.DORM_WIFI); fixture.start(); runCurrent()
+        advanceTimeBy(CAMPUS_TITLE_WAIT_MS); runCurrent()
+        assertEquals(CampusTitlePhase.CONNECTING, notice.state.value?.phase)
+        advanceTimeBy(LOGIN_TASK_TIMEOUT_MS - CAMPUS_TITLE_WAIT_MS); runCurrent()
+        assertEquals(LoginTaskOutcome.TIMED_OUT, fixture.controller.state.value.outcome)
+        assertEquals(CampusTitlePhase.TIMED_OUT, notice.state.value?.phase)
+        advanceTimeBy(CAMPUS_WARNING_DURATION_MS); runCurrent()
+        assertNull(notice.state.value); assertFalse(fixture.controller.state.value.running)
     }
 }

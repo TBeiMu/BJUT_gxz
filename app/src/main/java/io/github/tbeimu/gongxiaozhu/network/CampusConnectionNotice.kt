@@ -1,5 +1,6 @@
 package io.github.tbeimu.gongxiaozhu.network
 
+import io.github.tbeimu.gongxiaozhu.data.NetworkMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -83,7 +84,8 @@ class CampusConnectionNotice(private val scope: CoroutineScope) {
             login.completed -> CampusTitlePhase.CONNECTED
             login.outcome == LoginTaskOutcome.NEEDS_CHOICE -> null
             login.outcome == LoginTaskOutcome.TIMED_OUT ||
-                (slow && (login.running || login.outcome == LoginTaskOutcome.FAILED)) -> CampusTitlePhase.TIMED_OUT
+                (slow && login.mode == NetworkMode.PUBLIC_WIFI &&
+                    (login.running || login.outcome == LoginTaskOutcome.FAILED)) -> CampusTitlePhase.TIMED_OUT
             login.outcome == LoginTaskOutcome.FAILED -> null
             login.running -> CampusTitlePhase.CONNECTING
             else -> null

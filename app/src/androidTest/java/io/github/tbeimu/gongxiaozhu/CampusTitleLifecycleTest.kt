@@ -35,7 +35,7 @@ class CampusTitleLifecycleTest {
             check(context.packageName.endsWith(".debug"))
             createAccountRepository(context).apply {
                 reset(); load(); save(AccountDraft(label = "虚构账号", username = "fictional-title", password = "fictional-only"))
-                settings(AppSettings(autoLogin = false))
+                settings(AppSettings(autoLogin = false, networkMode = NetworkMode.PUBLIC_WIFI))
             }
             val monday = LocalDate.now(ZoneId.of("Asia/Shanghai")).with(java.time.DayOfWeek.MONDAY)
             createScheduleRepository(context).apply {
