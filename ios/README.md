@@ -1,6 +1,6 @@
 # 工小助 iOS 移植版
 
-版本 **0.6.0／41**，最低 iOS 17，面向 iPhone 与 iPad，已发布未签名 IPA。原生 SwiftUI 页面，Network.framework 绑定实体接口，SwiftNIO HTTP，SwiftSoup 解析；凭据和资料由各模块独立 Keychain 密钥配合 CryptoKit AES-GCM 加密。
+版本 **0.6.1／42**，最低 iOS 17，面向 iPhone 与 iPad，已发布未签名 IPA。原生 SwiftUI 页面，Network.framework 绑定实体接口，SwiftNIO HTTP，SwiftSoup 解析；凭据和资料由各模块独立 Keychain 密钥配合 CryptoKit AES-GCM 加密。
 
 **未签名；按用户要求未验证，未执行功能测试，签名与安装自行处理。** 不提供 macOS App，不使用 Android 检查结果作为 iOS 可用性证明。
 
@@ -50,8 +50,10 @@ v0.6.0 同版本修订将“今日”近 30 日考试概要合为一张卡片，
 
 ## 发布
 
+v0.6.1／42 已于 2026 年 12 月 9 日 16:35:52（上海时间）与 Android 在同一 Release 同步交付，包含宿舍 WiFi 并行确认与提示时序修复；IPA 为 7,010,277 字节，源码 `5d4bdb6b5934a9564dcaddb18b933e5816fea00c`。本次只执行交付所需的未签名编译与打包，功能状态按用户要求未验证。双端源码、工作流、附件摘要与边界见 [v0.6.1 验证记录](../docs/testing/v0.6.1验证.md)。以下保留 v0.6.0 与 v0.5.9 历史。
+
 v0.6.0／41 已于 2026 年 11 月 27 日 14:16:49（上海时间）与 Android 在同一 Release 同步交付；IPA 为 6,992,919 字节，源码 `28227d273ca3a695efafd9a9c146116b7f6f38df`。本次只执行交付所需的未签名编译与打包，功能状态按用户要求未验证。双端源码、工作流、附件摘要与边界见 [v0.6.0 验证记录](../docs/testing/v0.6.0验证.md)。以下保留 v0.5.9 首次交付历史。
 
 2026 年 11 月 27 日 00:15:36（上海时间）已向现有 v0.5.9 Release 追加三个独立附件：gongxiaozhu-ios-unsigned.ipa、SHA256SUMS-ios.txt、update-ios.json。IPA 为 6,928,647 字节，源码 `216d650f58ea01e50c111de8fcf507ae9f7f33cb`；Release／arm64 编译、包结构及公开文件完整性核对通过。原 Android 三个附件、发布说明和原标签未变。实际构建、摘要及未测试边界记录在 [iOS 交付记录](../docs/ios/交付记录.md)。
 
-[下载未签名 IPA](https://github.com/TBeiMu/BJUT_gxz/releases/download/v0.6.0/gongxiaozhu-ios-unsigned.ipa) · [同版本 Release](https://github.com/TBeiMu/BJUT_gxz/releases/tag/v0.6.0)。
+[下载未签名 IPA](https://github.com/TBeiMu/BJUT_gxz/releases/download/v0.6.1/gongxiaozhu-ios-unsigned.ipa) · [同版本 Release](https://github.com/TBeiMu/BJUT_gxz/releases/tag/v0.6.1)。
