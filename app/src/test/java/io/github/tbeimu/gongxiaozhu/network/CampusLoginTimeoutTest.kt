@@ -342,6 +342,43 @@ class CampusLoginTimeoutTest {
         assertEquals(0, fixture.credentialReads)
     }
 
+    @Test fun backgroundTimeoutSurvivesTheFirstReturnWithoutAnotherAutomaticSubmission() = runTest {
+        for (gateway in Gateway.entries) {
+            var submissions = 0
+            val transport = PortalTransport { request ->
+                when (request.endpoint) {
+                    gateway.otherStatus -> throw PortalException(PortalProblem.CONNECTION)
+                    gateway.status -> "{\"result\":0}"
+                    gateway.login -> { submissions++; delay(200); throw PortalException(PortalProblem.TIMED_OUT) }
+                    else -> error("Unexpected credential destination")
+                }
+            }
+            val fixture = Fixture(backgroundScope, transport)
+            runCurrent()
+            fixture.controller.leaveForeground()
+            fixture.notice.setVisible(false)
+            advanceTimeBy(200); runCurrent()
+            assertFalse(fixture.controller.state.value.running)
+            assertEquals(LoginTaskOutcome.TIMED_OUT, fixture.controller.state.value.outcome)
+            fixture.controller.serviceStopped(fixture.starts.single())
+            fixture.notice.suspendObservation()
+            assertNull(fixture.notice.state.value)
+            fixture.controller.awaitWifiSnapshot()
+            fixture.controller.enterForeground()
+            fixture.controller.wifiChanged(WifiConnection("fictional-wifi", transport))
+            fixture.notice.resumeObservation(fixture.controller.state.value)
+            fixture.notice.setVisible(true)
+            runCurrent()
+            fixture.assertTimedOut(gateway.mode)
+            advanceTimeBy(CAMPUS_WARNING_DURATION_MS); runCurrent()
+            assertNull(fixture.notice.state.value)
+            assertEquals(LoginTaskOutcome.TIMED_OUT, fixture.controller.state.value.outcome)
+            assertEquals(1, fixture.starts.size)
+            assertEquals(1, fixture.credentialReads)
+            assertEquals(1, submissions)
+        }
+    }
+
     @Test fun manuallySelectedGatewayAlsoReportsActualTimeout() = runTest {
         for (gateway in Gateway.entries) {
             val fixture = Fixture(backgroundScope, PortalTransport { request ->
