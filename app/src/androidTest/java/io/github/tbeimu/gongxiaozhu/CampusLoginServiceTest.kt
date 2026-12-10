@@ -18,6 +18,7 @@ import io.github.tbeimu.gongxiaozhu.network.CampusLoginController
 import io.github.tbeimu.gongxiaozhu.network.CampusLoginRuntime
 import io.github.tbeimu.gongxiaozhu.network.CampusLoginService
 import io.github.tbeimu.gongxiaozhu.network.LoginResult
+import io.github.tbeimu.gongxiaozhu.network.LoginTaskOutcome
 import io.github.tbeimu.gongxiaozhu.network.WifiObservation
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
@@ -159,17 +160,29 @@ class CampusLoginServiceTest {
 
     @Test fun platformTimeoutCallbackStopsServiceWithoutRestart() {
         start()
-        main {
-            // Invoke the platform callback on the actual running service, not a mock Service.
-            val type = Class.forName("android.app.ActivityThread")
-            val thread = type.getDeclaredMethod("currentActivityThread").invoke(null)
-            val services = type.getDeclaredField("mServices").apply { isAccessible = true }.get(thread) as Map<*, *>
-            val service = services.values.filterIsInstance<CampusLoginService>().single()
-            if (Build.VERSION.SDK_INT >= 35) service.onTimeout(1, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
-            else if (Build.VERSION.SDK_INT >= 34) service.onTimeout(1)
-            else service.onTaskRemoved(null)
-        }
+        expireService()
         waitFor { !runtime.controller.state.value.running && !serviceRunning() }
+        assertEquals(1, calls.get())
+        assertEquals(LoginTaskOutcome.TIMED_OUT, runtime.controller.state.value.outcome)
+        assertTrue(runtime.controller.state.value.message.startsWith("登录超时"))
+    }
+
+    @Test fun serviceDeadlineDoesNotClearSuccessPublishedBeforeRequestCleanup() {
+        main {
+            CampusLoginController::class.java.getDeclaredField("authenticator").apply { isAccessible = true }
+                .set(runtime.controller, CampusAuthenticator { _, _, _, progress ->
+                    calls.incrementAndGet()
+                    progress.confirmed(LoginResult("虚构已确认连接", NetworkMode.DORM_WIFI, completed = true))
+                    result.await()
+                })
+        }
+        start()
+        waitFor { runtime.controller.state.value.completed }
+        expireService()
+        waitFor { !runtime.controller.state.value.running && !serviceRunning() }
+        assertEquals(LoginTaskOutcome.SUCCESS, runtime.controller.state.value.outcome)
+        assertTrue(runtime.controller.state.value.completed)
+        assertEquals("虚构已确认连接", runtime.controller.state.value.message)
         assertEquals(1, calls.get())
     }
 
@@ -236,6 +249,15 @@ class CampusLoginServiceTest {
         waitFor { calls.get() == 1 && serviceRunning() }
     }
     private fun main(action: () -> Unit) = instrumentation.runOnMainSync(action)
+    private fun expireService() = main {
+        val type = Class.forName("android.app.ActivityThread")
+        val thread = type.getDeclaredMethod("currentActivityThread").invoke(null)
+        val services = type.getDeclaredField("mServices").apply { isAccessible = true }.get(thread) as Map<*, *>
+        val service = services.values.filterIsInstance<CampusLoginService>().single()
+        if (Build.VERSION.SDK_INT >= 35) service.onTimeout(1, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
+        else if (Build.VERSION.SDK_INT >= 34) service.onTimeout(1)
+        else CampusLoginService::class.java.getDeclaredMethod("timeout").apply { isAccessible = true }.invoke(service)
+    }
     private fun shell(command: String) {
         android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
             .use { it.readBytes() }

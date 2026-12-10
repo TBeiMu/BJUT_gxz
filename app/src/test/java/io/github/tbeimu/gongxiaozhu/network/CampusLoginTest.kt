@@ -151,7 +151,7 @@ class CampusLoginTest {
     }
 
     @Test fun unknownLoginResponseCanBeReconciledWithVerifiedInternet() = runTest {
-        val transport = Script(offline, "<html>changed login reply</html>", connectivity = listOf(false, true))
+        val transport = Script(offline, "<html>changed login reply</html>", offline, connectivity = listOf(false, true))
         assertInternetOnly(CampusLogin().login(transport, NetworkMode.DORM_WIFI, { account }, {}))
         assertEquals(1, transport.endpoints.count { it == PortalEndpoint.DORM_LOGIN })
     }

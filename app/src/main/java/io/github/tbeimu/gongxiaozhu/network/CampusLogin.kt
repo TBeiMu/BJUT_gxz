@@ -39,9 +39,18 @@ class CampusLogin : CampusAuthenticator {
         // A stale gateway status or a rejected duplicate request does not prove lack of internet.
         // Recognition requires a valid campus response, but connectivity does not require result=1.
         // Keep this bounded check outside the authentication timeout so a lost reply can be reconciled.
-        if (confirmed.dormRecognized && !confirmed.dormRechecked && !result.completed) {
-            progress("正在通过当前 WiFi 复核 IPv4 联网状态…")
-            withTimeoutOrNull(10_000) { checkIpv4(transport) { confirmed.success(internetConfirmed(), progress) } }
+        if (!result.completed && ((confirmed.dormRecognized && !confirmed.dormRechecked) ||
+            (confirmed.mode == NetworkMode.PUBLIC_WIFI && confirmed.submissionPending))) {
+            progress("正在通过当前 WiFi 复核校园联网状态…")
+            withTimeoutOrNull(10_000) {
+                if (confirmed.dormRecognized && confirmed.submissionPending) verifyDormLogin(transport, confirmed, progress)
+                else if (confirmed.dormRecognized) checkIpv4(transport) { confirmed.success(internetConfirmed(), progress) }
+                else try {
+                    if (requiredStatus(transport, PortalEndpoint.PUBLIC_STATUS)) {
+                        confirmed.success(alreadyAuthenticated(NetworkMode.PUBLIC_WIFI), progress)
+                    }
+                } catch (_: PortalException) { }
+            }
         }
         return confirmed.result ?: result
     }
@@ -83,7 +92,10 @@ class CampusLogin : CampusAuthenticator {
         val account = credentials() ?: return LoginResult("请先添加并设置默认校园网账号", selected)
         progress(if (selected == NetworkMode.PUBLIC_WIFI) "正在登录公共 WiFi…" else "正在登录宿舍 WiFi…")
         val request = if (selected == NetworkMode.PUBLIC_WIFI) publicLogin(account) else dormLogin(account)
-        if (!PortalParser.result(transport.execute(request))) throw PortalException(PortalProblem.REJECTED)
+        confirmed.submissionPending = true
+        val accepted = PortalParser.result(transport.execute(request))
+        confirmed.submissionPending = false
+        if (!accepted) throw PortalException(PortalProblem.REJECTED)
         if (selected == NetworkMode.DORM_WIFI) return verifyDormLogin(transport, confirmed, progress)
         if (!requiredStatus(transport, PortalEndpoint.PUBLIC_STATUS)) throw PortalException(PortalProblem.UNCONFIRMED)
         return confirmed.success(LoginResult("公共 WiFi 认证成功", selected, completed = true), progress)
@@ -191,6 +203,7 @@ class CampusLogin : CampusAuthenticator {
         var mode: NetworkMode? = null
         var dormRecognized = false
         var dormRechecked = false
+        var submissionPending = false
         var result: LoginResult? = null
             private set
 

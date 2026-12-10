@@ -185,6 +185,75 @@ class CampusTitleImmediateTest {
         assertEquals(1, submissions)
     }
 
+    @Test fun automaticPublicLoginAfterSlowDormRecognitionGoesDirectlyToConnected() = runTest {
+        var submissions = 0
+        val starts = mutableListOf<String>()
+        val transport = PortalTransport { request ->
+            when (request.endpoint) {
+                PortalEndpoint.PUBLIC_STATUS -> if (submissions == 0) "{\"result\":0}" else "{\"result\":1}"
+                PortalEndpoint.DORM_STATUS -> { delay(8000); throw PortalException(PortalProblem.TIMED_OUT) }
+                PortalEndpoint.PUBLIC_LOGIN -> { submissions++; delay(200); "{\"result\":1}" }
+                else -> error("Unexpected credential destination")
+            }
+        }
+        val controller = CampusLoginController(backgroundScope, CampusLogin(), {
+            AccountDraft(label = "虚构账号", username = "fictional-public", password = "fictional-review-password")
+        }, starts::add, {})
+        val notice = CampusConnectionNotice(backgroundScope)
+        backgroundScope.launch { controller.state.collect(notice::update) }
+        show(notice)
+        val original = compose.onNodeWithTag("week_grid_1").fetchSemanticsNode().boundsInRoot
+        compose.runOnUiThread {
+            controller.configure(true, true, NetworkMode.AUTO, "fictional-title-account")
+            controller.wifiChanged(WifiConnection("fictional-title-wifi", transport))
+            controller.enterForeground(); check(controller.serviceStarted(starts.single()))
+        }
+        runCurrent(); compose.waitForIdle()
+        advanceTimeBy(8000); runCurrent(); compose.waitForIdle()
+        compose.onNodeWithText("正在登录校园网").assertIsDisplayed()
+        compose.onNodeWithText("登录超时").assertDoesNotExist()
+        advanceTimeBy(200); runCurrent(); compose.waitForIdle()
+        compose.onNodeWithText("校园网已连接").assertIsDisplayed()
+        compose.onNodeWithText("登录超时").assertDoesNotExist()
+        assertEquals(original, compose.onNodeWithTag("week_grid_1").fetchSemanticsNode().boundsInRoot)
+        assertEquals(1, submissions)
+    }
+
+    @Test fun automaticDormLostLoginReplyUsesConfirmedGatewayBeforeShowingTimeout() = runTest {
+        var submissions = 0
+        val starts = mutableListOf<String>()
+        val transport = PortalTransport { request ->
+            when (request.endpoint) {
+                PortalEndpoint.PUBLIC_STATUS -> { delay(500); throw PortalException(PortalProblem.TIMED_OUT) }
+                PortalEndpoint.DORM_STATUS -> if (submissions == 0) "{\"result\":0}" else {
+                    delay(100); "{\"result\":1}"
+                }
+                PortalEndpoint.DORM_LOGIN -> { submissions++; delay(4000); throw PortalException(PortalProblem.TIMED_OUT) }
+                else -> error("Unexpected credential destination")
+            }
+        }
+        val controller = CampusLoginController(backgroundScope, CampusLogin(), {
+            AccountDraft(label = "虚构账号", username = "fictional-dorm", password = "fictional-review-password")
+        }, starts::add, {})
+        val notice = CampusConnectionNotice(backgroundScope)
+        backgroundScope.launch { controller.state.collect(notice::update) }
+        show(notice)
+        compose.runOnUiThread {
+            controller.configure(true, true, NetworkMode.AUTO, "fictional-title-account")
+            controller.wifiChanged(WifiConnection("fictional-title-wifi", transport))
+            controller.enterForeground(); check(controller.serviceStarted(starts.single()))
+        }
+        runCurrent(); compose.waitForIdle()
+        advanceTimeBy(4500); runCurrent(); compose.waitForIdle()
+        compose.onNodeWithText("正在登录校园网").assertIsDisplayed()
+        compose.onNodeWithText("登录超时").assertDoesNotExist()
+        advanceTimeBy(100); runCurrent(); compose.waitForIdle()
+        compose.onNodeWithText("校园网已连接").assertIsDisplayed()
+        compose.onNodeWithText("登录超时").assertDoesNotExist()
+        assertEquals(LoginTaskOutcome.SUCCESS, controller.state.value.outcome)
+        assertEquals(1, submissions)
+    }
+
     @Test fun automaticPublicVerificationTimeoutShowsTheScheduleWarning() = checkAutomaticTimeout(
         PortalEndpoint.PUBLIC_STATUS, PortalEndpoint.DORM_STATUS, PortalEndpoint.PUBLIC_LOGIN, NetworkMode.PUBLIC_WIFI)
 

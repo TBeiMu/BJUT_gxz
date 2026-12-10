@@ -13,10 +13,14 @@ private enum CampusProbe: Sendable {
 private final class CampusConfirmation: @unchecked Sendable {
     private let lock = NSLock()
     private var result: CampusResult?
-    private var recheckNeeded = false
+    private var recheckMode: NetworkMode?
+    private var submissionPending = false
     var current: CampusResult? { lock.withLock { result } }
-    var needsDormRecheck: Bool { lock.withLock { recheckNeeded } }
-    func setDormRecheckNeeded(_ needed: Bool) { lock.withLock { recheckNeeded = needed } }
+    var pendingRecheck: NetworkMode? { lock.withLock { recheckMode } }
+    var hasPendingSubmission: Bool { lock.withLock { submissionPending } }
+    func setRecheckMode(_ mode: NetworkMode?) { lock.withLock { recheckMode = mode } }
+    func submissionStarted(_ mode: NetworkMode) { lock.withLock { recheckMode = mode; submissionPending = true } }
+    func submissionAnswered() { lock.withLock { submissionPending = false; if recheckMode == .publicWifi { recheckMode = nil } } }
     func record(_ result: CampusResult) -> Bool {
         lock.withLock {
             guard self.result == nil else { return false }
@@ -126,12 +130,20 @@ enum CampusAuthentication {
                                               progress: progress, confirmation: confirmation, confirmed: confirmed)
             }
         } catch {
-            result = CampusResult(message: safeMessage(error), mode: confirmation.needsDormRecheck ? .dormWifi : (mode == .auto ? nil : mode))
+            result = CampusResult(message: safeMessage(error), mode: confirmation.pendingRecheck ?? (mode == .auto ? nil : mode))
         }
-        if confirmation.current == nil && confirmation.needsDormRecheck && transport.lease.isValid && !Task.isCancelled {
-            await progress("正在通过当前 WiFi 复核 IPv4 联网状态…")
-            await ipv4Internet(transport) {
-                await publish(authenticated(.dormWifi, internet: true), confirmation: confirmation, confirmed: confirmed)
+        if confirmation.current == nil, let recheckMode = confirmation.pendingRecheck, transport.lease.isValid && !Task.isCancelled {
+            await progress("正在通过当前 WiFi 复核校园联网状态…")
+            _ = try? await withDeadline(10, timeoutError: .campusTimeout) {
+                if recheckMode == .dormWifi && confirmation.hasPendingSubmission {
+                    _ = await verifyDormLogin(transport, confirmation: confirmation, confirmed: confirmed)
+                } else if recheckMode == .dormWifi {
+                    await ipv4Internet(transport) {
+                        await publish(authenticated(.dormWifi, internet: true), confirmation: confirmation, confirmed: confirmed)
+                    }
+                } else if try await status(publicStatus, transport: transport) {
+                    await publish(authenticated(.publicWifi), confirmation: confirmation, confirmed: confirmed)
+                }
             }
         }
         return confirmation.current ?? result
@@ -148,7 +160,7 @@ enum CampusAuthentication {
             return result
         }
         if mode == .dormWifi {
-            confirmation.setDormRecheckNeeded(true)
+            confirmation.setRecheckMode(.dormWifi)
             if preflight == nil {
                 await ipv4Internet(transport) {
                     await publish(authenticated(.dormWifi, internet: true), confirmation: confirmation, confirmed: confirmed)
@@ -170,9 +182,12 @@ enum CampusAuthentication {
             endpoint = URL(string: "http://10.21.221.98:801/eportal/")!
             fields = [("c", "Portal"), ("a", "login"), ("user_account", account.username + "@campus"), ("user_password", account.password), ("login_method", "1")]
         }
+        confirmation.submissionStarted(mode)
         let response = try await transport.request(Addresses.query(endpoint, fields), purpose: .portal, timeout: 8, limit: 128 * 1024)
         guard (200...299).contains(response.status) else { throw AppError.connection }
-        guard try parse(response.text()) else { throw AppError.validation("认证未通过，请检查默认账号、密码或账号状态后手动重试") }
+        let accepted = try parse(response.text())
+        confirmation.submissionAnswered()
+        guard accepted else { throw AppError.validation("认证未通过，请检查默认账号、密码或账号状态后手动重试") }
         if mode == .dormWifi { return await verifyDormLogin(transport, confirmation: confirmation, confirmed: confirmed) }
         guard try await status(publicStatus, transport: transport) else { throw AppError.validation("认证已提交，但状态未确认，请稍后手动重试检查状态") }
         let result = CampusResult(message: "公共 WiFi 认证成功", mode: mode, completed: true)
@@ -205,7 +220,7 @@ enum CampusAuthentication {
                 }
                 failure = candidate
             }
-            if !Task.isCancelled { confirmation.setDormRecheckNeeded(false) }
+            if !Task.isCancelled { confirmation.setRecheckMode(nil) }
             return failure
         }
     }

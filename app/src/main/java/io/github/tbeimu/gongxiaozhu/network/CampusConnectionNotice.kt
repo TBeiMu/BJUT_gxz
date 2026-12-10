@@ -50,12 +50,13 @@ class CampusConnectionNotice(private val scope: CoroutineScope) {
             if (noWifiId == null) { noWifiId = "no-wifi-${++noWifiSequence}"; noWifiConsumed = false }
         } else { noWifiId = null; noWifiConsumed = false }
         val id = taskId
-        if (id != null && value.wifiConnected && value.running && !value.completed &&
+        if (id != null && value.mode == NetworkMode.PUBLIC_WIFI && value.wifiConnected && value.running && !value.completed &&
             value.outcome == null) {
             if (!slow && slowDeadline == null) slowDeadline = scope.launch {
                 // A presentation deadline only: never cancels authentication or sends credentials.
                 delay(CAMPUS_TITLE_WAIT_MS)
-                if (taskId == id && login.wifiConnected && login.running && !login.completed && login.outcome == null) {
+                if (taskId == id && login.mode == NetworkMode.PUBLIC_WIFI && login.wifiConnected &&
+                    login.running && !login.completed && login.outcome == null) {
                     slow = true
                     slowDeadline = null
                     publish()

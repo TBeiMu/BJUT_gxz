@@ -295,6 +295,18 @@ class HttpPortalTransportTest {
         }
     }
 
+    @Test fun totalCallTimeoutDuringResponseBodyRetainsItsType() = runBlocking {
+        val fastClient = client.newBuilder().callTimeout(250, TimeUnit.MILLISECONDS).build()
+        server.enqueue(MockResponse().setBody("{\"result\":1}").setBodyDelay(1200, TimeUnit.MILLISECONDS))
+        try {
+            HttpPortalTransport(fastClient).execute(PortalRequest(PortalEndpoint.PUBLIC_STATUS))
+            fail("Expected call timeout while reading response body")
+        } catch (error: PortalException) {
+            assertEquals(PortalProblem.TIMED_OUT, error.problem)
+            assertNull(error.cause)
+        }
+    }
+
     @Test fun requestsNeverExposeParametersInToString() {
         assertFalse(PortalRequest(PortalEndpoint.PUBLIC_LOGIN, listOf("upass" to "demo-secret")).toString().contains("demo-secret"))
     }

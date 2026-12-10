@@ -56,6 +56,7 @@ class CampusLoginController(
     private class Attempt(val id: String, val wifi: WifiConnection, val accountId: String?, val mode: NetworkMode) {
         val started = CompletableDeferred<Unit>()
         var cancelled = false
+        var deadlineReached = false
         var cancelMessage = "认证已取消；已建立的网络连接不会退出"
         var confirmedResult: LoginResult? = null
     }
@@ -155,10 +156,9 @@ class CampusLoginController(
                     publishResult(current, result)
                 }
             } catch (_: TimeoutCancellationException) {
-                publishResult(current, LoginResult("登录超时，已停止；请手动检查联网状态",
-                    mode = state.value.mode, problem = PortalProblem.TIMED_OUT))
+                expire(current)
             } catch (error: CancellationException) {
-                if (attempt === current) mutable.value = state.value.copy(message = current.cancelMessage,
+                if (attempt === current && !current.deadlineReached) mutable.value = state.value.copy(message = current.cancelMessage,
                     completed = false, needsChoice = false, outcome = LoginTaskOutcome.CANCELLED)
                 throw error
             } catch (_: VaultUnavailableException) {
@@ -184,7 +184,7 @@ class CampusLoginController(
         catch (_: Exception) { cancel(current.id, "无法启动认证服务，请回到 App 后手动重试") }
     }
 
-    private fun owns(current: Attempt): Boolean = attempt === current && !current.cancelled &&
+    private fun owns(current: Attempt): Boolean = attempt === current && !current.cancelled && !current.deadlineReached &&
         wifi?.key == current.wifi.key && state.value.taskId == current.id
 
     private fun publishResult(current: Attempt, result: LoginResult) {
@@ -222,7 +222,20 @@ class CampusLoginController(
 
     fun serviceStopped(id: String) {
         if (serviceOwner == id) serviceOwner = null
-        cancel(id, "认证服务已停止，请手动检查联网状态")
+        if (attempt?.deadlineReached != true) cancel(id, "认证服务已停止，请手动检查联网状态")
+    }
+
+    fun serviceTimedOut(id: String) {
+        val current = attempt ?: return
+        if (current.id == id) expire(current)
+    }
+
+    private fun expire(current: Attempt) {
+        if (!owns(current)) return
+        publishResult(current, LoginResult("登录超时，已停止；请手动检查联网状态",
+            mode = state.value.mode, problem = PortalProblem.TIMED_OUT))
+        current.deadlineReached = true
+        job?.cancel()
     }
 
     fun accountWillChange(id: String?) {

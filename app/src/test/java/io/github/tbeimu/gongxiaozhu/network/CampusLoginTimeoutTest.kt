@@ -76,6 +76,29 @@ class CampusLoginTimeoutTest {
         }
     }
 
+    @Test fun slowNonTargetRecognitionCannotTriggerTheSelectedGatewaysTitleTimeout() = runTest {
+        for (gateway in Gateway.entries) {
+            var submissions = 0
+            val fixture = Fixture(backgroundScope, PortalTransport { request ->
+                when (request.endpoint) {
+                    gateway.status -> if (submissions == 0) "{\"result\":0}" else "{\"result\":1}"
+                    gateway.otherStatus -> { delay(8000); throw PortalException(PortalProblem.TIMED_OUT) }
+                    gateway.login -> { submissions++; delay(200); "{\"result\":1}" }
+                    else -> error("Unexpected credential destination")
+                }
+            })
+            runCurrent()
+            advanceTimeBy(8000); runCurrent()
+            assertEquals(gateway.mode, fixture.controller.state.value.mode)
+            assertEquals(CampusTitlePhase.CONNECTING, fixture.notice.state.value?.phase)
+            advanceTimeBy(200); runCurrent()
+            assertEquals(LoginTaskOutcome.SUCCESS, fixture.controller.state.value.outcome)
+            assertEquals(CampusTitlePhase.CONNECTED, fixture.notice.state.value?.phase)
+            assertEquals(1, submissions)
+            assertEquals(1, fixture.credentialReads)
+        }
+    }
+
     @Test fun autoPreservesSubmissionAndConfirmationTimeoutsForEitherGateway() = runTest {
         for (gateway in Gateway.entries) for (timeoutOnSubmit in listOf(false, true)) {
             var submissions = 0
@@ -97,7 +120,7 @@ class CampusLoginTimeoutTest {
             runCurrent()
             advanceTimeBy(2199); runCurrent()
             assertEquals(CampusTitlePhase.CONNECTING, fixture.notice.state.value?.phase)
-            advanceTimeBy(1); runCurrent()
+            advanceTimeBy(if (timeoutOnSubmit) 2001 else 1); runCurrent()
             fixture.assertTimedOut(gateway.mode)
             advanceTimeBy(CAMPUS_WARNING_DURATION_MS); runCurrent()
             assertNull(fixture.notice.state.value)
@@ -200,6 +223,33 @@ class CampusLoginTimeoutTest {
         assertEquals(LoginTaskOutcome.SUCCESS, fixture.controller.state.value.outcome)
         assertEquals(CampusTitlePhase.CONNECTED, fixture.notice.state.value?.phase)
         assertEquals(1, submissions)
+    }
+
+    @Test fun lostLoginResponseUsesRecognizedGatewayProofWithoutResubmittingCredentials() = runTest {
+        for (gateway in Gateway.entries) for (mode in listOf(NetworkMode.AUTO, gateway.mode)) {
+            var submissions = 0
+            var statusReads = 0
+            val transport = object : PortalTransport {
+                override suspend fun execute(request: PortalRequest): String = when (request.endpoint) {
+                    gateway.otherStatus -> { delay(200); throw PortalException(PortalProblem.CONNECTION) }
+                    gateway.status -> {
+                        statusReads++
+                        if (submissions == 0) "{\"result\":0}" else { delay(100); "{\"result\":1}" }
+                    }
+                    gateway.login -> { submissions++; delay(500); throw PortalException(PortalProblem.TIMED_OUT) }
+                    else -> error("Unexpected credential destination")
+                }
+                override suspend fun hasIpv4Internet(): Boolean = false
+            }
+            val fixture = Fixture(backgroundScope, transport, mode)
+            runCurrent()
+            advanceTimeBy(800); runCurrent()
+            assertEquals(LoginTaskOutcome.SUCCESS, fixture.controller.state.value.outcome)
+            assertEquals(CampusTitlePhase.CONNECTED, fixture.notice.state.value?.phase)
+            assertEquals(2, statusReads)
+            assertEquals(1, submissions)
+            assertEquals(1, fixture.credentialReads)
+        }
     }
 
     @Test fun actualAuthenticationDeadlineReportsTimeoutBeforeTheServiceDeadline() = runTest {

@@ -112,7 +112,7 @@ class CampusLoginService : Service() {
     override fun onTimeout(startId: Int) { timeout() }
     override fun onTimeout(startId: Int, fgsType: Int) { timeout() }
     private fun timeout() {
-        ownedId?.let { controller.cancel(it, "系统已停止认证，请手动检查联网状态") }
+        ownedId?.let(controller::serviceTimedOut)
         finishService()
     }
     override fun onDestroy() {

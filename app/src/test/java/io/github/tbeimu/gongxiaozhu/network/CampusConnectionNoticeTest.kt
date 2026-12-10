@@ -81,6 +81,21 @@ class CampusConnectionNoticeTest {
         notice.update(running); advanceTimeBy(5000); runCurrent(); assertNull(notice.state.value)
     }
 
+    @Test fun publicTitleWaitStartsAfterAutomaticRecognitionAndDoesNotRestartWithProgress() = runTest {
+        val notice = CampusConnectionNotice(backgroundScope)
+        notice.setVisible(true); notice.update(running.copy(mode = NetworkMode.AUTO)); runCurrent()
+        advanceTimeBy(8000); runCurrent()
+        assertEquals(CampusTitlePhase.CONNECTING, notice.state.value?.phase)
+        notice.update(running); runCurrent()
+        advanceTimeBy(2000); notice.update(running.copy(message = "虚构公共认证进度")); runCurrent()
+        advanceTimeBy(1499); runCurrent()
+        assertEquals(CampusTitlePhase.CONNECTING, notice.state.value?.phase)
+        advanceTimeBy(1); runCurrent()
+        assertEquals(CampusTitlePhase.TIMED_OUT, notice.state.value?.phase)
+        advanceTimeBy(CAMPUS_WARNING_DURATION_MS); runCurrent()
+        assertNull(notice.state.value)
+    }
+
     @Test fun failureDuringTimeoutDoesNotExtendItOrDisplayAnotherTitle() = runTest {
         val notice = CampusConnectionNotice(backgroundScope)
         notice.setVisible(true); notice.update(running); runCurrent(); advanceTimeBy(3500); runCurrent()
