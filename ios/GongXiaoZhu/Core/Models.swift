@@ -8,12 +8,13 @@ enum AppInfo {
 }
 
 enum AppError: Error, LocalizedError, Sendable, Equatable {
-    case connection, networkChanged, wifiRequired, localNetworkDenied, cancelled
+    case connection, campusTimeout, networkChanged, wifiRequired, localNetworkDenied, cancelled
     case response, address, login, expired, identity, storage, conflict
     case validation(String)
     var errorDescription: String? {
         switch self {
         case .connection: "服务无法连接或请求超时，请确认网络后手动重试"
+        case .campusTimeout: "登录超时，请确认连接的是校园 WiFi 后手动重试"
         case .networkChanged: "网络已变化，旧请求已停止，请手动继续"
         case .wifiRequired: "请先连接 WiFi"
         case .localNetworkDenied: "请在系统设置中允许工小助访问本地网络"

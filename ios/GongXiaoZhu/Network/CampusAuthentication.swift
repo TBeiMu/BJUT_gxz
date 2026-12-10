@@ -7,7 +7,7 @@ struct CampusResult: Sendable {
     var needsChoice = false
 }
 private enum CampusProbe: Sendable {
-    case status(NetworkMode, Bool?)
+    case status(NetworkMode, Bool), timedOut, unrecognized
     case internet(Bool)
 }
 private final class CampusConfirmation: @unchecked Sendable {
@@ -73,15 +73,19 @@ enum CampusAuthentication {
         let confirmation = CampusConfirmation()
         let result: CampusResult
         do {
-            result = try await withDeadline(60) {
+            result = try await withDeadline(60, timeoutError: .campusTimeout) {
                 await progress("正在检查校园认证状态…")
                 if mode == .auto {
                     var recognized: [NetworkMode] = []
+                    var timedOut = false
                     let early = await withTaskGroup(of: CampusProbe.self, returning: CampusResult?.self) { group in
                         for probeMode in [NetworkMode.publicWifi, .dormWifi] {
                             group.addTask {
-                                let status = try? await Self.status(probeMode == .publicWifi ? publicStatus : dormStatus, transport: transport)
-                                return .status(probeMode, status)
+                                do {
+                                    let online = try await Self.status(probeMode == .publicWifi ? publicStatus : dormStatus, transport: transport)
+                                    return .status(probeMode, online)
+                                } catch AppError.campusTimeout { return .timedOut }
+                                catch { return .unrecognized }
                             }
                         }
                         defer { group.cancelAll() }
@@ -89,7 +93,6 @@ enum CampusAuthentication {
                             let result: CampusResult
                             switch probe {
                             case .status(let probeMode, let online):
-                                guard let online else { continue }
                                 if !online {
                                     recognized.append(probeMode)
                                     if probeMode == .dormWifi {
@@ -100,6 +103,8 @@ enum CampusAuthentication {
                                     continue
                                 }
                                 result = authenticated(probeMode)
+                            case .timedOut: timedOut = true; continue
+                            case .unrecognized: continue
                             case .internet(true): result = authenticated(.dormWifi, internet: true)
                             case .internet(false): continue
                             }
@@ -110,7 +115,10 @@ enum CampusAuthentication {
                     }
                     if let early { return early }
                     if recognized.count == 2 { return CampusResult(message: "公共与宿舍认证端点均返回有效状态，请选择当前 WiFi 类型后手动登录", needsChoice: true) }
-                    guard let selected = recognized.first else { return CampusResult(message: "未识别到校园认证服务，请确认校园 WiFi 或手动选择网络类型") }
+                    guard let selected = recognized.first else {
+                        if timedOut { throw AppError.campusTimeout }
+                        return CampusResult(message: "未识别到校园认证服务，请确认校园 WiFi 或手动选择网络类型")
+                    }
                     return try await authenticate(transport, mode: selected, preflight: false,
                                                   credentials: credentials, progress: progress, confirmation: confirmation, confirmed: confirmed)
                 }

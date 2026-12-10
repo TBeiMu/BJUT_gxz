@@ -147,11 +147,12 @@ class CampusTitleImmediateTest {
         compose.onNodeWithTag("schedule_week_title").assertTextContains("第 1 周")
     }
 
-    @Test fun dormVerificationAfterTitleDeadlineGoesDirectlyFromConnectingToConnected() = runTest {
+    @Test fun automaticDormVerificationAfterOtherPortalTimeoutGoesDirectlyToConnected() = runTest {
         var statusReads = 0; var internetChecks = 0; var submissions = 0
         val starts = mutableListOf<String>()
         val transport = object : PortalTransport {
             override suspend fun execute(request: PortalRequest): String = when (request.endpoint) {
+                PortalEndpoint.PUBLIC_STATUS -> { delay(500); throw PortalException(PortalProblem.TIMED_OUT) }
                 PortalEndpoint.DORM_STATUS -> if (++statusReads == 1) "{\"result\":0}" else awaitCancellation()
                 PortalEndpoint.DORM_LOGIN -> { submissions++; "{\"result\":1}" }
                 else -> error("Unexpected credential destination")
@@ -169,18 +170,94 @@ class CampusTitleImmediateTest {
         show(notice)
         val original = compose.onNodeWithTag("week_grid_1").fetchSemanticsNode().boundsInRoot
         compose.runOnUiThread {
-            controller.configure(true, false, NetworkMode.DORM_WIFI, "fictional-title-account")
+            controller.configure(true, true, NetworkMode.AUTO, "fictional-title-account")
             controller.wifiChanged(WifiConnection("fictional-title-wifi", transport))
-            controller.enterForeground(); controller.login(); check(controller.serviceStarted(starts.single()))
+            controller.enterForeground(); check(controller.serviceStarted(starts.single()))
         }
         runCurrent(); compose.waitForIdle()
         advanceTimeBy(3500); runCurrent(); compose.waitForIdle()
         compose.onNodeWithText("正在登录校园网").assertIsDisplayed()
         compose.onNodeWithText("登录超时").assertDoesNotExist()
-        advanceTimeBy(300); runCurrent(); compose.waitForIdle()
+        advanceTimeBy(800); runCurrent(); compose.waitForIdle()
         compose.onNodeWithText("校园网已连接").assertIsDisplayed()
         compose.onNodeWithText("登录超时").assertDoesNotExist()
         assertEquals(original, compose.onNodeWithTag("week_grid_1").fetchSemanticsNode().boundsInRoot)
+        assertEquals(1, submissions)
+    }
+
+    @Test fun automaticPublicVerificationTimeoutShowsTheScheduleWarning() = checkAutomaticTimeout(
+        PortalEndpoint.PUBLIC_STATUS, PortalEndpoint.DORM_STATUS, PortalEndpoint.PUBLIC_LOGIN, NetworkMode.PUBLIC_WIFI)
+
+    @Test fun automaticDormVerificationTimeoutShowsTheScheduleWarning() = checkAutomaticTimeout(
+        PortalEndpoint.DORM_STATUS, PortalEndpoint.PUBLIC_STATUS, PortalEndpoint.DORM_LOGIN, NetworkMode.DORM_WIFI)
+
+    @Test fun automaticRecognitionTimeoutDisplaysTheWarningBeforeRestoringTheWeek() = runTest {
+        val starts = mutableListOf<String>()
+        val transport = PortalTransport { request ->
+            check(request.endpoint in listOf(PortalEndpoint.PUBLIC_STATUS, PortalEndpoint.DORM_STATUS))
+            delay(8000); throw PortalException(PortalProblem.TIMED_OUT)
+        }
+        val controller = CampusLoginController(backgroundScope, CampusLogin(), { error("No credential reads expected") }, starts::add, {})
+        val notice = CampusConnectionNotice(backgroundScope)
+        backgroundScope.launch { controller.state.collect(notice::update) }
+        show(notice)
+        compose.runOnUiThread {
+            controller.configure(true, true, NetworkMode.AUTO, "fictional-title-account")
+            controller.wifiChanged(WifiConnection("fictional-title-wifi", transport))
+            controller.enterForeground(); check(controller.serviceStarted(starts.single()))
+        }
+        runCurrent(); compose.waitForIdle()
+        advanceTimeBy(7999); runCurrent(); compose.waitForIdle()
+        compose.onNodeWithText("正在登录校园网").assertIsDisplayed()
+        compose.onNodeWithText("登录超时").assertDoesNotExist()
+        advanceTimeBy(1); runCurrent(); compose.waitForIdle()
+        compose.onNodeWithText("登录超时").assertIsDisplayed()
+        assertEquals(LoginTaskOutcome.TIMED_OUT, controller.state.value.outcome)
+        assertNull(controller.state.value.mode)
+        advanceTimeBy(1000); runCurrent(); compose.waitForIdle()
+        compose.onNodeWithTag("schedule_week_title").assertTextContains("第 1 周")
+        advanceTimeBy(5000); runCurrent(); compose.waitForIdle()
+        compose.onNodeWithText("登录超时").assertDoesNotExist()
+        assertEquals(1, starts.size)
+    }
+
+    private fun checkAutomaticTimeout(status: PortalEndpoint, other: PortalEndpoint, login: PortalEndpoint, mode: NetworkMode) = runTest {
+        var submissions = 0
+        val starts = mutableListOf<String>()
+        val transport = PortalTransport { request ->
+            when (request.endpoint) {
+                status -> if (submissions == 0) "{\"result\":0}" else {
+                    delay(2000); throw PortalException(PortalProblem.TIMED_OUT)
+                }
+                other -> { delay(500); throw PortalException(PortalProblem.TIMED_OUT) }
+                login -> { submissions++; "{\"result\":1}" }
+                else -> error("Unexpected credential destination")
+            }
+        }
+        val controller = CampusLoginController(backgroundScope, CampusLogin(), {
+            AccountDraft(label = "虚构账号", username = "fictional-auto", password = "fictional-auto-password")
+        }, starts::add, {})
+        val notice = CampusConnectionNotice(backgroundScope)
+        backgroundScope.launch { controller.state.collect(notice::update) }
+        show(notice)
+        val original = compose.onNodeWithTag("week_grid_1").fetchSemanticsNode().boundsInRoot
+        compose.runOnUiThread {
+            controller.configure(true, true, NetworkMode.AUTO, "fictional-title-account")
+            controller.wifiChanged(WifiConnection("fictional-title-wifi", transport))
+            controller.enterForeground(); check(controller.serviceStarted(starts.single()))
+        }
+        runCurrent(); compose.waitForIdle()
+        advanceTimeBy(2499); runCurrent(); compose.waitForIdle()
+        compose.onNodeWithText("正在登录校园网").assertIsDisplayed()
+        compose.onNodeWithText("登录超时").assertDoesNotExist()
+        advanceTimeBy(1); runCurrent(); compose.waitForIdle()
+        compose.onNodeWithText("登录超时").assertIsDisplayed()
+        compose.onNodeWithText("校园网已连接").assertDoesNotExist()
+        assertEquals(LoginTaskOutcome.TIMED_OUT, controller.state.value.outcome)
+        assertEquals(mode, controller.state.value.mode)
+        assertEquals(original, compose.onNodeWithTag("week_grid_1").fetchSemanticsNode().boundsInRoot)
+        advanceTimeBy(1000); runCurrent(); compose.waitForIdle()
+        compose.onNodeWithTag("schedule_week_title").assertTextContains("第 1 周")
         assertEquals(1, submissions)
     }
 }

@@ -1,5 +1,6 @@
 package io.github.tbeimu.gongxiaozhu.network
 
+import io.github.tbeimu.gongxiaozhu.data.NetworkMode
 import java.net.Proxy
 import java.net.InetAddress
 import java.net.UnknownHostException
@@ -11,6 +12,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -238,17 +241,58 @@ class HttpPortalTransportTest {
         assertTrue(client.dispatcher.runningCalls().all { it.isCanceled() })
     }
 
+    @Test fun automaticLoginShowsTimeoutWhenNeitherPortalAnswers() = runBlocking {
+        repeat(2) { server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)) }
+        val fastClient = client.newBuilder().callTimeout(800, TimeUnit.MILLISECONDS).build()
+        val notice = CampusConnectionNotice(this).apply { setVisible(true) }
+        val starts = mutableListOf<String>()
+        val controller = CampusLoginController(this, CampusLogin(), { error("No credential reads expected") }, starts::add, {})
+        val observer = launch { controller.state.collect(notice::update) }
+        try {
+            controller.configure(true, true, NetworkMode.AUTO, "fictional-account")
+            controller.wifiChanged(WifiConnection("fictional-wifi", HttpPortalTransport(fastClient)))
+            controller.enterForeground()
+            check(controller.serviceStarted(starts.single()))
+            val result = withTimeout(3000) { controller.state.first { it.taskId != null && !it.running } }
+            assertEquals(LoginTaskOutcome.TIMED_OUT, result.outcome)
+            assertTrue(result.message.startsWith("登录超时"))
+            withTimeout(1000) { notice.state.first { it?.phase == CampusTitlePhase.TIMED_OUT } }
+            assertNull(result.mode)
+            assertFalse(result.completed)
+            assertEquals(setOf("10.21.251.3", "10.21.221.98"), originalRequests.map { it.url.host }.toSet())
+            assertEquals(listOf("/drcom/chkstatus", "/drcom/chkstatus"), originalRequests.map { it.url.encodedPath })
+        } finally {
+            observer.cancelAndJoin()
+        }
+    }
+
     @Test fun timeoutAndHttpErrorsNeverEchoServerContent() = runBlocking {
         val fastClient = client.newBuilder().callTimeout(150, TimeUnit.MILLISECONDS).build()
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         try {
             HttpPortalTransport(fastClient).execute(PortalRequest(PortalEndpoint.PUBLIC_STATUS))
             fail("Expected timeout")
-        } catch (error: PortalException) { assertEquals(PortalProblem.CONNECTION, error.problem) }
+        } catch (error: PortalException) {
+            assertEquals(PortalProblem.TIMED_OUT, error.problem)
+            assertNull(error.cause)
+        }
         server.enqueue(MockResponse().setResponseCode(500).setBody("secret server echo"))
         val error = failure(PortalRequest(PortalEndpoint.PUBLIC_LOGIN))
+        assertEquals(PortalProblem.CONNECTION, error.problem)
         assertFalse(error.message!!.contains("secret server echo"))
         assertNull(error.cause)
+    }
+
+    @Test fun responseBodyReadTimeoutRetainsItsType() = runBlocking {
+        val fastClient = client.newBuilder().readTimeout(250, TimeUnit.MILLISECONDS).build()
+        server.enqueue(MockResponse().setBody("{\"result\":1}").setBodyDelay(1200, TimeUnit.MILLISECONDS))
+        try {
+            HttpPortalTransport(fastClient).execute(PortalRequest(PortalEndpoint.DORM_STATUS))
+            fail("Expected body read timeout")
+        } catch (error: PortalException) {
+            assertEquals(PortalProblem.TIMED_OUT, error.problem)
+            assertNull(error.cause)
+        }
     }
 
     @Test fun requestsNeverExposeParametersInToString() {

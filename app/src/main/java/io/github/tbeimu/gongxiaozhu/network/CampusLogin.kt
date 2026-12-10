@@ -8,8 +8,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal const val CAMPUS_AUTH_TIMEOUT_MS = 60_000L
+
 data class LoginResult(val message: String, val mode: NetworkMode? = null, val needsChoice: Boolean = false,
-    val completed: Boolean = false)
+    val completed: Boolean = false, val problem: PortalProblem? = null)
 
 /** Confirmed connectivity is distinct from the lifetime of request cleanup. */
 fun interface LoginProgress {
@@ -29,8 +31,8 @@ class CampusLogin : CampusAuthenticator {
         progress: LoginProgress): LoginResult {
         val confirmed = ConfirmedState()
         val result = try {
-            withTimeoutOrNull(60_000) { authenticate(transport, mode, credentials, progress, confirmed) }
-                ?: confirmed.failure(PortalProblem.CONNECTION)
+            withTimeoutOrNull(CAMPUS_AUTH_TIMEOUT_MS) { authenticate(transport, mode, credentials, progress, confirmed) }
+                ?: confirmed.failure(PortalProblem.TIMED_OUT)
         } catch (error: PortalException) {
             confirmed.failure(error.problem)
         }
@@ -59,6 +61,7 @@ class CampusLogin : CampusAuthenticator {
                 dormStatus != null && publicStatus == null -> NetworkMode.DORM_WIFI
                 publicStatus != null && dormStatus != null -> return LoginResult(
                     "公共与宿舍认证端点均返回有效状态，请选择当前 WiFi 类型后手动登录", needsChoice = true)
+                recognition.timedOut -> return confirmed.failure(PortalProblem.TIMED_OUT)
                 else -> return LoginResult("未识别到校园认证服务；请确认 WiFi。若接口发生变化，可手动选择网络类型重试")
             }
         } else mode
@@ -92,7 +95,9 @@ class CampusLogin : CampusAuthenticator {
             try {
                 if (!requiredStatus(transport, PortalEndpoint.DORM_STATUS)) throw PortalException(PortalProblem.UNCONFIRMED)
                 LoginResult("宿舍 WiFi 认证成功", NetworkMode.DORM_WIFI, completed = true)
-            } catch (error: PortalException) { LoginResult(error.problem.hint, NetworkMode.DORM_WIFI) }
+            } catch (error: PortalException) {
+                LoginResult(error.problem.hint, NetworkMode.DORM_WIFI, problem = error.problem)
+            }
         }
         val online = CompletableDeferred<Unit>()
         val internet = async { checkIpv4(transport) { online.complete(Unit) } }
@@ -121,30 +126,23 @@ class CampusLogin : CampusAuthenticator {
 
     private fun internetConfirmed() = LoginResult("宿舍 WiFi 已联网（IPv4 已验证），无需重复登录", NetworkMode.DORM_WIFI, completed = true)
 
-    private data class AutomaticProbe(val mode: NetworkMode, val status: Boolean?, val completed: LoginResult? = null)
+    private data class AutomaticProbe(val mode: NetworkMode, val status: Boolean? = null,
+        val completed: LoginResult? = null, val timedOut: Boolean = false)
     private data class AutomaticRecognition(val publicStatus: Boolean? = null, val dormStatus: Boolean? = null,
-        val completed: LoginResult? = null)
+        val completed: LoginResult? = null, val timedOut: Boolean = false)
 
     /** Online proof can finish early; selecting a destination for credentials still waits for both probes. */
     private suspend fun recognize(transport: PortalTransport, confirmed: ConfirmedState,
         progress: LoginProgress): AutomaticRecognition = coroutineScope {
         val online = CompletableDeferred<AutomaticProbe>()
-        val public = async {
-            val status = probe(transport, PortalEndpoint.PUBLIC_STATUS)
-            AutomaticProbe(NetworkMode.PUBLIC_WIFI, status,
-                if (status == true) alreadyAuthenticated(NetworkMode.PUBLIC_WIFI) else null)
-        }
+        val public = async { probe(transport, NetworkMode.PUBLIC_WIFI) }
         val dorm = async {
-            val status = probe(transport, PortalEndpoint.DORM_STATUS)
-            val internet = status == false && checkIpv4(transport) {
-                online.complete(AutomaticProbe(NetworkMode.DORM_WIFI, status, internetConfirmed()))
+            val gateway = probe(transport, NetworkMode.DORM_WIFI)
+            if (gateway.status != false) return@async gateway
+            val internet = checkIpv4(transport) {
+                online.complete(gateway.copy(completed = internetConfirmed()))
             }
-            val completed = when {
-                status == true -> alreadyAuthenticated(NetworkMode.DORM_WIFI)
-                internet -> internetConfirmed()
-                else -> null
-            }
-            AutomaticProbe(NetworkMode.DORM_WIFI, status, completed)
+            if (internet) gateway.copy(completed = internetConfirmed()) else gateway
         }
         suspend fun nextProbe(includePublic: Boolean) = select<AutomaticProbe> {
             if (includePublic) public.onAwait { it }
@@ -158,16 +156,19 @@ class CampusLogin : CampusAuthenticator {
             second.completed?.let { return@coroutineScope AutomaticRecognition(completed = confirmed.success(it, progress)) }
             val publicProbe = if (first.mode == NetworkMode.PUBLIC_WIFI) first else second
             val dormProbe = if (first.mode == NetworkMode.DORM_WIFI) first else second
-            AutomaticRecognition(publicProbe.status, dormProbe.status)
+            AutomaticRecognition(publicProbe.status, dormProbe.status,
+                timedOut = publicProbe.timedOut || dormProbe.timedOut)
         } finally {
             // coroutineScope waits for cancelled HTTP/DNS cleanup before releasing this login task.
             public.cancel(); dorm.cancel()
         }
     }
 
-    private suspend fun probe(transport: PortalTransport, endpoint: PortalEndpoint): Boolean? = try {
-        PortalParser.status(transport.execute(statusRequest(endpoint)))
-    } catch (_: PortalException) { null }
+    private suspend fun probe(transport: PortalTransport, mode: NetworkMode): AutomaticProbe = try {
+        val endpoint = if (mode == NetworkMode.PUBLIC_WIFI) PortalEndpoint.PUBLIC_STATUS else PortalEndpoint.DORM_STATUS
+        val status = PortalParser.status(transport.execute(statusRequest(endpoint)))
+        AutomaticProbe(mode, status, completed = if (status == true) alreadyAuthenticated(mode) else null)
+    } catch (error: PortalException) { AutomaticProbe(mode, timedOut = error.problem == PortalProblem.TIMED_OUT) }
 
     private suspend fun requiredStatus(transport: PortalTransport, endpoint: PortalEndpoint): Boolean =
         PortalParser.result(transport.execute(statusRequest(endpoint)))
@@ -203,6 +204,6 @@ class CampusLogin : CampusAuthenticator {
             return this.result!!
         }
 
-        fun failure(problem: PortalProblem) = result ?: LoginResult(problem.hint, mode = mode)
+        fun failure(problem: PortalProblem) = result ?: LoginResult(problem.hint, mode = mode, problem = problem)
     }
 }

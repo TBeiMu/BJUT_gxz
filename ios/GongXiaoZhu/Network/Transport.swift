@@ -135,19 +135,26 @@ struct HTTPResponse: Sendable {
     }
 }
 
+private func isTransportTimeout(_ error: Error) -> Bool {
+    if let channelError = error as? ChannelError, case .connectTimeout = channelError { return true }
+    if let networkError = error as? NWError, case .posix(.ETIMEDOUT) = networkError { return true }
+    return false
+}
+
 private final class HTTPCollector: ChannelInboundHandler, @unchecked Sendable {
     typealias InboundIn = HTTPClientResponsePart
     let promise: EventLoopPromise<HTTPResponse>
     let url: URL
     let limit: Int
+    let timeoutError: AppError
     var status = 0
     var headers: [(String, String)] = []
     var data = Data()
     var complete = false
     var stream: (@Sendable (Data) throws -> Void)?
     var onHead: (@Sendable (Int, [(String, String)]) throws -> Void)?
-    init(promise: EventLoopPromise<HTTPResponse>, url: URL, limit: Int, stream: (@Sendable (Data) throws -> Void)?, onHead: (@Sendable (Int, [(String, String)]) throws -> Void)?) {
-        self.promise = promise; self.url = url; self.limit = limit; self.stream = stream; self.onHead = onHead
+    init(promise: EventLoopPromise<HTTPResponse>, url: URL, limit: Int, timeoutError: AppError, stream: (@Sendable (Data) throws -> Void)?, onHead: (@Sendable (Int, [(String, String)]) throws -> Void)?) {
+        self.promise = promise; self.url = url; self.limit = limit; self.timeoutError = timeoutError; self.stream = stream; self.onHead = onHead
     }
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         guard !complete else { return }
@@ -181,7 +188,7 @@ private final class HTTPCollector: ChannelInboundHandler, @unchecked Sendable {
         promise.fail(error is AppError ? error : AppError.connection)
         context.close(promise: nil)
     }
-    func errorCaught(context: ChannelHandlerContext, error: Error) { fail(AppError.connection, context: context) }
+    func errorCaught(context: ChannelHandlerContext, error: Error) { fail(isTransportTimeout(error) ? timeoutError : AppError.connection, context: context) }
     func channelInactive(context: ChannelHandlerContext) {
         if !complete { fail(AppError.connection, context: context) }
         context.fireChannelInactive()
@@ -250,12 +257,22 @@ final class NetworkTransport: @unchecked Sendable {
                 sec_protocol_options_add_tls_application_protocol(options.securityProtocolOptions, "http/1.1")
                 _ = bootstrap.tlsOptions(options)
             }
-            let channel = try await bootstrap.connect(host: url.host!, port: url.port ?? (url.scheme == "https" ? 443 : 80)).get()
+            let timeoutError: AppError = purpose == .portal ? .campusTimeout : .connection
+            let channel: Channel
+            do {
+                channel = try await bootstrap.connect(host: url.host!, port: url.port ?? (url.scheme == "https" ? 443 : 80)).get()
+            } catch {
+                if purpose == .portal && isTransportTimeout(error) {
+                    try lease.requireValid(); try Task.checkCancellation()
+                    throw timeoutError
+                }
+                throw error
+            }
             call.attach(channel)
             let promise = channel.eventLoop.makePromise(of: HTTPResponse.self)
-            let collector = HTTPCollector(promise: promise, url: url, limit: limit, stream: stream, onHead: onHead)
+            let collector = HTTPCollector(promise: promise, url: url, limit: limit, timeoutError: timeoutError, stream: stream, onHead: onHead)
             let timer = channel.eventLoop.scheduleTask(in: .milliseconds(Int64(timeout * 1000))) {
-                if !collector.complete { collector.complete = true; promise.fail(AppError.connection); channel.close(promise: nil) }
+                if !collector.complete { collector.complete = true; promise.fail(timeoutError); channel.close(promise: nil) }
             }
             do {
                 try lease.requireValid(); try Task.checkCancellation()
@@ -286,7 +303,7 @@ final class NetworkTransport: @unchecked Sendable {
             } catch {
                 timer.cancel(); try? await channel.close().get(); try? await channel.closeFuture.get()
                 if !lease.isValid || !call.valid || Task.isCancelled { throw AppError.cancelled }
-                throw error is AppError ? error : AppError.connection
+                throw error is AppError ? error : (isTransportTimeout(error) ? timeoutError : AppError.connection)
             }
         } onCancel: { call.cancel() }
     }
@@ -351,10 +368,11 @@ actor CookieHTTPClient {
     func close() async { transport.cancel(); cookies.removeAll(); await transport.drain() }
 }
 
-func withDeadline<T: Sendable>(_ seconds: Double, operation: @escaping @Sendable () async throws -> T) async throws -> T {
+func withDeadline<T: Sendable>(_ seconds: Double, timeoutError: AppError = .connection,
+                               operation: @escaping @Sendable () async throws -> T) async throws -> T {
     try await withThrowingTaskGroup(of: T.self) { group in
         group.addTask { try await operation() }
-        group.addTask { try await Task.sleep(for: .seconds(seconds)); throw AppError.connection }
+        group.addTask { try await Task.sleep(for: .seconds(seconds)); throw timeoutError }
         defer { group.cancelAll() }
         guard let result = try await group.next() else { throw AppError.cancelled }
         return result

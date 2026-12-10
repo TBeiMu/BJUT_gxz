@@ -155,11 +155,8 @@ class CampusLoginController(
                     publishResult(current, result)
                 }
             } catch (_: TimeoutCancellationException) {
-                if (owns(current)) {
-                    if (current.confirmedResult != null) publishResult(current, current.confirmedResult!!)
-                    else mutable.value = state.value.copy(message = "认证超时，已停止；请手动检查联网状态",
-                        completed = false, outcome = LoginTaskOutcome.TIMED_OUT)
-                }
+                publishResult(current, LoginResult("登录超时，已停止；请手动检查联网状态",
+                    mode = state.value.mode, problem = PortalProblem.TIMED_OUT))
             } catch (error: CancellationException) {
                 if (attempt === current) mutable.value = state.value.copy(message = current.cancelMessage,
                     completed = false, needsChoice = false, outcome = LoginTaskOutcome.CANCELLED)
@@ -199,6 +196,7 @@ class CampusLoginController(
             outcome = when {
                 accepted.completed -> LoginTaskOutcome.SUCCESS
                 accepted.needsChoice -> LoginTaskOutcome.NEEDS_CHOICE
+                accepted.problem == PortalProblem.TIMED_OUT -> LoginTaskOutcome.TIMED_OUT
                 else -> LoginTaskOutcome.FAILED
             })
     }

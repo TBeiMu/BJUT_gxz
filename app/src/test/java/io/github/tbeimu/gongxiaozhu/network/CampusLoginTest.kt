@@ -142,7 +142,7 @@ class CampusLoginTest {
             override suspend fun hasIpv4Internet() = ++connectivityChecks == 2
             override suspend fun execute(request: PortalRequest) = when (request.endpoint) {
                 PortalEndpoint.DORM_STATUS -> offline
-                PortalEndpoint.DORM_LOGIN -> { logins++; throw PortalException(PortalProblem.CONNECTION) }
+                PortalEndpoint.DORM_LOGIN -> { logins++; throw PortalException(PortalProblem.TIMED_OUT) }
                 else -> error("Unexpected request")
             }
         }
@@ -222,7 +222,7 @@ class CampusLoginTest {
     }
 
     @Test fun flowTimeoutAndConnectionFailureUseSafeMessages() = runTest {
-        assertEquals(PortalProblem.CONNECTION.hint, CampusLogin().login(PortalTransport { awaitCancellation() }, NetworkMode.PUBLIC_WIFI, { account }, {}).message)
+        assertEquals(PortalProblem.TIMED_OUT.hint, CampusLogin().login(PortalTransport { awaitCancellation() }, NetworkMode.PUBLIC_WIFI, { account }, {}).message)
         val failed = PortalTransport { throw PortalException(PortalProblem.CONNECTION) }
         assertEquals(PortalProblem.CONNECTION.hint, CampusLogin().login(failed, NetworkMode.PUBLIC_WIFI, { account }, {}).message)
     }

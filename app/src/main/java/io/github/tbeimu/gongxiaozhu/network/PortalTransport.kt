@@ -1,8 +1,10 @@
 package io.github.tbeimu.gongxiaozhu.network
 
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.nio.charset.Charset
 import java.net.Proxy
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -43,7 +45,8 @@ fun interface PortalTransport {
 }
 
 enum class PortalProblem(val hint: String) {
-    CONNECTION("认证地址无法连接或请求超时，请确认连接的是校园 WiFi 后手动重试"),
+    CONNECTION("认证地址无法连接，请确认连接的是校园 WiFi 后手动重试"),
+    TIMED_OUT("登录超时，请确认连接的是校园 WiFi 后手动重试"),
     RESPONSE("认证响应无法识别，接口可能发生变化，请停止重试并记录网络类型"),
     REDIRECT("认证地址返回跳转，已停止请求；请确认网络类型或使用学校登录页面"),
     REJECTED("认证未通过，请检查默认账号、密码或账号状态后手动重试"),
@@ -133,7 +136,7 @@ class HttpPortalTransport(private val calls: Call.Factory, private val ipv4Calls
             try { call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     finished.complete(Unit)
-                    if (continuation.isActive) continuation.resumeWithException(PortalException(PortalProblem.CONNECTION))
+                    if (continuation.isActive) continuation.resumeWithException(e.toPortalException(call))
                 }
 
                 override fun onResponse(call: Call, response: Response) {
@@ -164,7 +167,7 @@ class HttpPortalTransport(private val calls: Call.Factory, private val ipv4Calls
                     } catch (error: Exception) {
                         val safe = when (error) {
                             is PortalException -> error
-                            is IOException -> PortalException(PortalProblem.CONNECTION)
+                            is IOException -> error.toPortalException(call)
                             else -> PortalException(PortalProblem.RESPONSE)
                         }
                         if (continuation.isActive) continuation.resumeWithException(safe)
@@ -176,6 +179,11 @@ class HttpPortalTransport(private val calls: Call.Factory, private val ipv4Calls
             withContext(NonCancellable) { finished.await() }
         }
     }
+
+    private fun IOException.toPortalException(call: Call): PortalException = PortalException(
+        if (this is SocketTimeoutException || (this is InterruptedIOException && call.isCanceled())) {
+            PortalProblem.TIMED_OUT
+        } else PortalProblem.CONNECTION)
 
     private companion object {
         const val MAX_BODY = 128L * 1024
