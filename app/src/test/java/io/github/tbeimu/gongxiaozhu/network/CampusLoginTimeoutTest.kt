@@ -2,6 +2,7 @@ package io.github.tbeimu.gongxiaozhu.network
 
 import io.github.tbeimu.gongxiaozhu.data.AccountDraft
 import io.github.tbeimu.gongxiaozhu.data.NetworkMode
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -249,6 +250,85 @@ class CampusLoginTimeoutTest {
             assertEquals(2, statusReads)
             assertEquals(1, submissions)
             assertEquals(1, fixture.credentialReads)
+        }
+    }
+
+    @Test fun unsuccessfulReconciliationPreservesTheSubmissionProblemForEitherGateway() = runTest {
+        for (gateway in Gateway.entries) for (submissionProblem in listOf(PortalProblem.TIMED_OUT, PortalProblem.CONNECTION)) {
+            for (recheckProblem in listOf(PortalProblem.TIMED_OUT, PortalProblem.CONNECTION, PortalProblem.UNCONFIRMED)) {
+                var submissions = 0
+                val fixture = Fixture(backgroundScope, PortalTransport { request ->
+                    when (request.endpoint) {
+                        gateway.otherStatus -> throw PortalException(PortalProblem.CONNECTION)
+                        gateway.status -> {
+                            if (submissions == 0) "{\"result\":0}"
+                            else {
+                                delay(200)
+                                if (recheckProblem == PortalProblem.UNCONFIRMED) "{\"result\":0}"
+                                else throw PortalException(recheckProblem)
+                            }
+                        }
+                        gateway.login -> { submissions++; throw PortalException(submissionProblem) }
+                        else -> error("Unexpected credential destination")
+                    }
+                })
+                runCurrent()
+                advanceTimeBy(200); runCurrent()
+                assertEquals(gateway.mode, fixture.controller.state.value.mode)
+                assertEquals(submissionProblem.hint, fixture.controller.state.value.message)
+                assertEquals(if (submissionProblem == PortalProblem.TIMED_OUT) LoginTaskOutcome.TIMED_OUT
+                    else LoginTaskOutcome.FAILED, fixture.controller.state.value.outcome)
+                assertFalse(fixture.controller.state.value.running)
+                assertFalse(fixture.controller.state.value.completed)
+                assertEquals(if (submissionProblem == PortalProblem.TIMED_OUT) CampusTitlePhase.TIMED_OUT
+                    else null, fixture.notice.state.value?.phase)
+                assertEquals(1, fixture.credentialReads)
+                assertEquals(1, submissions)
+                assertEquals(1, fixture.starts.size)
+            }
+        }
+    }
+
+    @Test fun cancellingOrSwitchingWifiDuringReconciliationDiscardsLateGatewayProofAndKeepsTheTaskSlot() = runTest {
+        for (gateway in Gateway.entries) for (switchWifi in listOf(false, true)) {
+            val finishCleanup = CompletableDeferred<Unit>()
+            var submissions = 0
+            var rechecking = false
+            val fixture = Fixture(backgroundScope, PortalTransport { request ->
+                when (request.endpoint) {
+                    gateway.otherStatus -> throw PortalException(PortalProblem.CONNECTION)
+                    gateway.status -> {
+                        if (submissions == 0) "{\"result\":0}"
+                        else {
+                            rechecking = true
+                            withContext(NonCancellable) { finishCleanup.await(); "{\"result\":1}" }
+                        }
+                    }
+                    gateway.login -> { submissions++; throw PortalException(PortalProblem.TIMED_OUT) }
+                    else -> error("Unexpected credential destination")
+                }
+            })
+            try {
+                runCurrent()
+                assertTrue(rechecking)
+                if (switchWifi) fixture.controller.wifiChanged(WifiConnection("new-wifi", PortalTransport { error("Unexpected retry") }))
+                else fixture.controller.cancel()
+                runCurrent()
+                fixture.controller.login()
+                assertTrue(fixture.controller.state.value.running)
+                assertEquals(LoginTaskOutcome.CANCELLED, fixture.controller.state.value.outcome)
+                assertNull(fixture.notice.state.value)
+                assertEquals(1, fixture.starts.size)
+                finishCleanup.complete(Unit)
+                runCurrent()
+                assertFalse(fixture.controller.state.value.running)
+                assertFalse(fixture.controller.state.value.completed)
+                assertEquals(LoginTaskOutcome.CANCELLED, fixture.controller.state.value.outcome)
+                assertNull(fixture.notice.state.value)
+                assertEquals(1, submissions)
+                assertEquals(1, fixture.credentialReads)
+                assertEquals(1, fixture.starts.size)
+            } finally { finishCleanup.complete(Unit); fixture.controller.cancel(); runCurrent() }
         }
     }
 
