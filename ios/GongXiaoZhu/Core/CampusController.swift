@@ -8,7 +8,7 @@ extension AppState {
             let accountID = accounts.defaultAccountID; let mode = accounts.settings.networkMode; let repository = accountStore
             campusTransport = transport; campusRunning = true; campusConfirmed = false; campusNeedsChoice = false
             campusMessage = "正在检查校园认证状态…"
-            WorkLifetime.shared.begin("campus", title: "校园网认证") { [weak self] in self?.cancelCampus() }
+            WorkLifetime.shared.begin("campus", title: "校园网认证") { [weak self] in self?.expireCampus(transport: transport) }
             campusTask = Task {
                 let result = await CampusAuthentication.login(transport: transport, mode: mode, credentials: {
                     try transport.lease.requireValid(); guard let accountID else { return nil }; return try await repository.credentials(accountID)
@@ -27,6 +27,11 @@ extension AppState {
     }
     func campusProgress(_ text: String, transport: NetworkTransport) { guard campusTransport === transport, transport.lease.isValid, !campusConfirmed else { return }; campusMessage = text }
     func campusSuccess(_ result: CampusResult, transport: NetworkTransport) { guard campusTransport === transport, transport.lease.isValid, transport.route.epoch == network.epoch else { return }; campusConfirmed = true; campusMessage = result.message }
+    func expireCampus(transport: NetworkTransport) {
+        guard campusTransport === transport, campusRunning, transport.lease.isValid else { return }
+        transport.cancel(); campusTask?.cancel(); campusNeedsChoice = false
+        if !campusConfirmed { campusMessage = "登录超时，已停止；请手动检查联网状态" }
+    }
     func cancelCampus() { campusTransport?.cancel(); campusTask?.cancel(); if campusRunning { campusConfirmed = false; campusMessage = "认证已停止，正在清理请求" } }
     func waitCampus() async { cancelCampus(); let old = campusTask; await old?.value }
     func lookupName(_ id: String) {
