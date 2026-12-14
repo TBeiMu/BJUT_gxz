@@ -98,7 +98,7 @@ struct RootView: View {
     }
 }
 
-private struct DockLens: View, Animatable {
+struct DockLens: View, Animatable {
     @Environment(\.colorScheme) private var scheme
     var position: CGFloat
     let count: Int
@@ -111,18 +111,21 @@ private struct DockLens: View, Animatable {
         GeometryReader { geometry in
             let dark = scheme == .dark
             let slot = geometry.size.width / CGFloat(count)
+            let unit = min(1, geometry.size.height / 58)
             let x = min(max(position, 0), CGFloat(count - 1))
             let stretch = abs(sin(.pi * x))
-            let width = min(slot * (1 + 0.28 * stretch), slot * (1 + 2 * min(x, CGFloat(count - 1) - x))) - 8
+            let width = min(slot * (1 + 0.28 * stretch), slot * (1 + 2 * min(x, CGFloat(count - 1) - x))) - 8 * unit
             let center = (x + 0.5) * slot
             Capsule()
-                .fill(LinearGradient(colors: [.white.opacity(dark ? 0.20 : 0.85), .white.opacity(dark ? 0.085 : 0.46),
-                                               .white.opacity(dark ? 0.14 : 0.68)], startPoint: .top, endPoint: .bottom))
+                .fill(LinearGradient(colors: [.white.opacity(dark ? 0.25 : 0.94), .white.opacity(dark ? 0.08 : 0.40),
+                                               .white.opacity(dark ? 0.16 : 0.80)], startPoint: .top, endPoint: .bottom))
+                .background(accent.opacity(dark ? 0.09 : 0.095), in: Capsule())
                 .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.52 : 1),
-                    .white.opacity(0.12), .white.opacity(dark ? 0.32 : 0.95)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.85))
-                .frame(width: max(0, width), height: max(0, geometry.size.height - 8 - 3 * stretch))
+                    .white.opacity(0.12), .white.opacity(dark ? 0.32 : 0.95)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: unit))
+                .frame(width: max(0, width), height: max(0, geometry.size.height - (8 + 3 * stretch) * unit))
                 .position(x: center, y: geometry.size.height / 2)
-            Circle().fill(accent).frame(width: 4, height: 4).position(x: center, y: geometry.size.height - 9)
+            let diameter = max(3, 4 * unit)
+            Circle().fill(accent).frame(width: diameter, height: diameter).position(x: center, y: geometry.size.height - 9 * unit)
         }
     }
 }

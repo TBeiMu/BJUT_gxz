@@ -1,10 +1,14 @@
 package io.github.tbeimu.gongxiaozhu.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -13,6 +17,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import kotlin.math.min
 
 /**
@@ -29,6 +35,10 @@ internal fun AppearancePreview(
 ) {
     // Previewing another theme must never change the window's system bars.
     CompositionLocalProvider(LocalGxzPalette provides palette) {
+        if (palette.liquidGlassEnabled && !compact) {
+            GlassPreview(wallpaper, palette, modifier)
+            return@CompositionLocalProvider
+        }
         Box(modifier) {
             WallpaperBackground(wallpaper, Modifier.fillMaxSize())
             Canvas(Modifier.fillMaxSize()) {
@@ -43,6 +53,69 @@ internal fun AppearancePreview(
                     if (compact) drawCompactAppearance(palette) else drawFullAppearance(palette)
                 }
             }
+        }
+    }
+}
+
+// Give the miniature its own wallpaper layer. Sampling the page would put the wrong
+// portion of a photo behind the cards and make it drift as the settings scroll.
+@Composable
+private fun GlassPreview(wallpaper: WallpaperState, palette: GxzPalette, modifier: Modifier) {
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val u = minOf(maxWidth / 320, maxHeight / 176)
+        val courses = remember(palette.dark) { List(7) { courseTone(it, palette.dark) } }
+        AppBackdrop(wallpaper) {
+            Column(Modifier.align(Alignment.Center).size(u * 288, u * 148),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
+                Row(Modifier.fillMaxWidth().height(u * 108), horizontalArrangement = Arrangement.spacedBy(u * 12)) {
+                    Canvas(Modifier.weight(1.3f).fillMaxHeight().glass(palette, RoundedCornerShape(u * 16))) {
+                        val cell = size.width / 9f
+                        val line = size.height / 6f
+                        repeat(7) { day ->
+                            val x = (day + 1.5f) * cell
+                            drawCircle(if (day == 2) palette.accent else palette.inkSoft.copy(alpha = .5f),
+                                cell * (if (day == 2) .23f else .12f), Offset(x, line))
+                            repeat(3) { row ->
+                                val occupied = day % 3 == row
+                                val tone = courses[day]
+                                val y = (1.8f + row * 1.13f) * line
+                                sampleRect(if (occupied) tone.fill else palette.well, x - .41f * cell, y,
+                                    cell * .82f, line, cell * .2f)
+                                if (occupied) sampleRect(tone.text.copy(alpha = .55f), x - .19f * cell,
+                                    y + line * .28f, cell * .38f, line * .11f, line * .06f)
+                            }
+                        }
+                    }
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                        PreviewTile(AppGlyph.EXAM, palette, u)
+                        PreviewTile(AppGlyph.GRADES, palette, u)
+                    }
+                }
+                Box(Modifier.size(u * 150, u * 30).testTag("glass_preview_dock").glass(palette, CircleShape, strong = true)) {
+                    LiquidSelection(0, 3, palette, Modifier.matchParentSize())
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        for (icon in listOf(AppGlyph.CALENDAR, AppGlyph.WALLET, AppGlyph.PERSON)) {
+                            LineGlyph(icon, Modifier.offset(y = -u).size(u * 15),
+                                if (icon == AppGlyph.CALENDAR) palette.ink else palette.inkSoft)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewTile(icon: AppGlyph, palette: GxzPalette, u: Dp) {
+    Row(Modifier.fillMaxWidth().height(u * 49).glass(palette, RoundedCornerShape(u * 15)).padding(horizontal = u * 11),
+        horizontalArrangement = Arrangement.spacedBy(u * 9), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(u * 27).background(palette.accent.copy(alpha = .12f), CircleShape), Alignment.Center) {
+            LineGlyph(icon, Modifier.size(u * 16), palette.accent)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(u * 6)) {
+            Box(Modifier.fillMaxWidth(if (icon == AppGlyph.EXAM) .58f else .78f).height(u * 5).background(palette.ink, CircleShape))
+            Box(Modifier.fillMaxWidth().height(u * 3).background(palette.inkSoft.copy(alpha = .5f), CircleShape))
         }
     }
 }
@@ -114,8 +187,6 @@ private fun DrawScope.drawFullAppearance(palette: GxzPalette) {
     sampleRect(palette.glassDock, 106f, 149f, 108f, 22f, 11f)
     drawRoundRect(palette.glassEdge, Offset(106f, 149f), Size(108f, 22f),
         CornerRadius(11f), style = Stroke(.6f))
-    if (palette.liquidGlassEnabled) sampleRect(Color.White.copy(alpha = if (palette.dark) .14f else .7f),
-        108f, 151f, 39f, 18f, 9f)
     sampleRect(palette.ink, 122f, 156f, 15f, 3f, 1.5f)
     sampleRect(palette.inkFaint.copy(alpha = .6f), 153f, 156f, 15f, 3f, 1.5f)
     sampleRect(palette.inkFaint.copy(alpha = .6f), 184f, 156f, 15f, 3f, 1.5f)

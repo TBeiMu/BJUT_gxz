@@ -1,5 +1,7 @@
 package io.github.tbeimu.gongxiaozhu.ui
 
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -75,77 +77,141 @@ internal fun liquidLights(preset: WallpaperPreset, system: List<Color>?, dark: B
 internal fun DrawScope.drawLiquidLights(colors: List<Color>, dark: Boolean) {
     val w = size.width
     val h = size.height
+    if (w <= 0f || h <= 0f) return
     val span = maxOf(w, h * .62f)
     fun pool(color: Color, x: Float, y: Float, radius: Float) {
         drawRect(Brush.radialGradient(listOf(color, color.copy(alpha = 0f)), Offset(w * x, h * y), radius * span))
     }
     if (dark) drawRect(Color(0xFF090F1D))
-    pool(colors[0], .04f, .16f, .78f)
-    pool(colors[2], .98f, .42f, .66f)
-    pool(colors[1], .15f, .83f, .69f)
-    pool(colors[0], 1f, 1.04f, .68f)
-    // A long, curved band of light gives the lens a contour to bend even on a plain wallpaper.
-    val arc = Path().apply {
-        moveTo(-w * .1f, h * .56f)
-        cubicTo(w * .25f, h * .38f, w * .72f, h * .54f, w * 1.1f, h * .05f)
-        lineTo(w * 1.1f, h * .92f)
-        cubicTo(w * .72f, h * .64f, w * .34f, h * .95f, -w * .1f, h * .76f)
-        close()
+    pool(colors[0], .08f, .17f, .86f)
+    pool(colors[2], .94f, .46f, .64f)
+    pool(colors[1], .1f, .82f, .78f)
+    pool(colors[0], .94f, 1f, .72f)
+    // Elliptical arcs give the lens a contour to bend even on an untextured preset.
+    // Both the miniature and the full page use the same normalised coordinates.
+    scale(w / h, 1f, Offset.Zero) {
+        fun arc(x: Float, y: Float, radius: Float, color: Color, gain: Float) {
+            val glow = Color.White.copy(alpha = (if (dark) .20f else .72f) * gain)
+            val shade = if (dark) color else lerp(color, Color(0xFF38609A), .28f)
+            val band = Brush.radialGradient(
+                0f to Color.Transparent, .63f to Color.Transparent,
+                .85f to shade.copy(alpha = .42f * gain), .90f to shade.copy(alpha = .82f * gain),
+                .914f to glow, .94f to glow.copy(alpha = glow.alpha * .46f), 1f to Color.Transparent,
+                center = Offset(h * x, h * y), radius = h * radius)
+            drawRect(band, size = Size(h, h))
+        }
+        arc(-.14f, -.35f, 1.06f, colors[0], 1f)
+        arc(1.12f, 1.44f, 1.02f, colors[2], .85f)
     }
-    drawPath(arc, Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = if (dark) .062f else .35f),
-        Color.Transparent), Offset(0f, h * .22f), Offset(w, h * .83f)))
+}
+
+// The shader only sees a card-sized crop of the wallpaper. Project the rounded
+// edge normal inwards, fading to an undistorted centre with a smooth derivative.
+@RequiresApi(33)
+private class GlassLens {
+    private val shader = android.graphics.RuntimeShader("""
+        uniform shader wallpaper;
+        uniform float2 halfSize;
+        uniform float radius;
+        uniform float band;
+        uniform float gain;
+        half4 main(float2 xy) {
+            float2 p = xy - halfSize;
+            float2 q = abs(p) - halfSize + radius;
+            float2 arc = max(q, float2(0.0));
+            float len = length(arc);
+            float depth = radius - len - min(max(q.x, q.y), 0.0);
+            if (depth >= band) return wallpaper.eval(xy);
+            float2 axis = q.x > q.y ? float2(1,0) : float2(0,1);
+            float2 normal = sign(p) * (len > 0.001 ? arc / len : axis);
+            float bend = 1.0 - smoothstep(0.0, band, depth);
+            float2 ray = normal * (gain * band * bend * 1.55);
+            return wallpaper.eval(xy - ray);
+        }
+    """)
+
+    fun effect(size: Size, radius: Float, width: Float, gain: Float): RenderEffect {
+        shader.setFloatUniform("halfSize", size.width * .5f, size.height * .5f)
+        shader.setFloatUniform("radius", radius)
+        shader.setFloatUniform("band", width)
+        shader.setFloatUniform("gain", gain)
+        return android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "wallpaper").asComposeRenderEffect()
+    }
 }
 
 internal fun liquidRim(dark: Boolean) = Brush.linearGradient(
-    0f to Color.White.copy(alpha = if (dark) .52f else 1f),
-    .32f to Color.White.copy(alpha = if (dark) .10f else .54f),
-    .62f to Color(0xFF7293B1).copy(alpha = if (dark) .18f else .25f),
-    1f to Color.White.copy(alpha = if (dark) .32f else .94f),
+    0f to Color.White.copy(alpha = if (dark) .68f else 1f),
+    .18f to Color(0xFFE5FBFF).copy(alpha = if (dark) .38f else .96f),
+    .39f to Color.White.copy(alpha = if (dark) .09f else .48f),
+    .58f to Color(0xFF7191BA).copy(alpha = if (dark) .26f else .29f),
+    .82f to Color.White.copy(alpha = if (dark) .20f else .76f),
+    1f to Color.White.copy(alpha = if (dark) .55f else 1f),
 )
 
 internal fun Modifier.liquidSurface(palette: GxzPalette, shape: Shape, dock: Boolean): Modifier = composed {
     val source = LocalGlassBackdrop.current
     val tint = if (dock) palette.glassDock else palette.glass
     val rim = remember(palette.dark) { liquidRim(palette.dark) }
-    val edge = if (dock) 1.dp else .8.dp
+    val edge = if (dock) 1.dp else .9.dp
     if (tint.alpha == 0f) return@composed clip(shape).border(edge, rim, shape)
+    val refracted = if (source != null && tint.alpha < 1f && Build.VERSION.SDK_INT >= 33)
+        rememberGraphicsLayer() else null
+    // Changing the slider or scrolling a card should not recompile its shader.
+    val lensShader = if (Build.VERSION.SDK_INT >= 33 && refracted != null) remember { GlassLens() } else null
     var origin by remember { mutableStateOf(Offset.Zero) }
     val shadow = Shadow(radius = if (dock) 12.dp else 7.dp, offset = DpOffset(0.dp, if (dock) 4.dp else 2.dp),
         color = if (palette.dark) Color.Black else Color(0xFF294574),
-        alpha = (if (palette.dark) .20f else if (dock) .14f else .08f) * (tint.alpha * 4).coerceAtMost(1f))
+        alpha = (if (palette.dark) .30f else if (dock) .20f else .14f) * (tint.alpha * 4).coerceAtMost(1f))
     onGloballyPositioned { origin = it.positionInRoot() }.dropShadow(shape, shadow).clip(shape)
         .border(edge, rim, shape).drawWithCache {
             val dark = palette.dark
-            val strength = if (dark) .075f else .28f
-            val shine = Brush.linearGradient(0f to Color.White.copy(alpha = strength),
-                .45f to Color.White.copy(alpha = strength * .09f), .78f to Color.Transparent,
-                1f to Color.White.copy(alpha = strength * .5f))
-            val bevel = Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) .09f else .22f),
-                Color.Transparent, Color(0xFF334969).copy(alpha = if (dark) .18f else .065f)))
+            // Fade the sheen out at both ends so opaque cards have a uniform centre.
+            val strength = minOf(1f, tint.alpha * 4, (1f - tint.alpha) * 5)
+            val shine = Brush.linearGradient(
+                0f to Color.White.copy(alpha = if (dark) .13f else .42f),
+                .28f to Color(0xFFDAF5FF).copy(alpha = if (dark) .024f else .075f),
+                .53f to Color.Transparent, .75f to Color.Transparent,
+                1f to Color.White.copy(alpha = if (dark) .065f else .24f),
+                end = Offset(size.width * .48f, size.height))
+            val bevel = Brush.linearGradient(
+                0f to Color.White.copy(alpha = if (dark) .36f else .78f),
+                .24f to Color.Transparent, .46f to Color(0xFF123261).copy(alpha = if (dark) .26f else .12f),
+                .76f to Color.Transparent, 1f to Color.White.copy(alpha = if (dark) .28f else .58f))
             val lens = (shape.createOutline(size, layoutDirection, this) as? Outline.Rounded)?.roundRect
-            val lip = minOf((if (dock) 5.dp else 3.dp).toPx(), size.minDimension / 4f)
-            val core = lens?.let {
-                val r = (it.topLeftCornerRadius.x - lip).coerceAtLeast(0f)
-                Path().apply { addRoundRect(RoundRect(lip, lip, size.width - lip, size.height - lip, CornerRadius(r))) }
+            val radius = lens?.topLeftCornerRadius?.x ?: 0f
+            val band = minOf((if (dock) 13.dp else 11.dp).toPx(), size.minDimension * .21f, radius * .82f)
+            val lip = minOf(3.dp.toPx(), band * .38f)
+            val effect = if (Build.VERSION.SDK_INT >= 33 && band > 0f)
+                lensShader?.effect(size, radius, band, strength) else null
+            // Android 12 has no RuntimeShader. Clip the extra samples to two thin
+            // rings to avoid redrawing the whole card for every magnification.
+            fun insetPath(d: Float) = Path().apply {
+                addRoundRect(RoundRect(d, d, size.width - d, size.height - d, CornerRadius(radius - d)))
             }
+            val inner = if (effect == null && band > 0f) insetPath(band * .77f) else null
+            val outer = if (inner != null) insetPath(band * .36f) else null
             onDrawBehind {
                 if (source != null && tint.alpha < 1f && size.minDimension > 0f) {
                     val delta = source.origin - origin
-                    // Two concentric samples: stronger magnification in the curved rim, gentle through the centre.
-                    fun sample(inset: Float) {
-                        scale(1 + inset / size.width, 1 + inset / size.height, center) {
-                            translate(delta.x, delta.y) { drawLayer(source.layer) }
+                    fun DrawScope.sample() = translate(delta.x, delta.y) { drawLayer(source.layer) }
+                    if (effect != null && refracted != null) {
+                        refracted.renderEffect = effect
+                        refracted.record { sample() }
+                        drawLayer(refracted)
+                    } else {
+                        sample()
+                        fun rimSample(path: Path, factor: Float) = clipPath(path, ClipOp.Difference) {
+                            val shift = band * factor * strength
+                            scale(1 + shift / size.width, 1 + shift / size.height, center) { sample() }
                         }
-                    }
-                    if (core == null) sample(lip) else {
-                        sample(lip * 4f)
-                        clipPath(core) { sample(lip) }
+                        if (inner != null) rimSample(inner, 1.2f)
+                        if (outer != null) rimSample(outer, 3.2f)
                     }
                 }
                 drawRect(tint)
-                drawRect(shine, alpha = (tint.alpha * 4).coerceAtMost(1f))
-                if (lens != null) drawRoundRect(bevel, cornerRadius = lens.topLeftCornerRadius, style = Stroke(lip * 2),
-                    alpha = (tint.alpha * 4).coerceAtMost(1f))
+                drawRect(shine, alpha = strength)
+                if (lip > 0f) drawRoundRect(bevel, cornerRadius = CornerRadius(radius),
+                    style = Stroke(lip * 2f), alpha = strength * .78f)
             }
         }
 }
@@ -220,25 +286,29 @@ internal fun LiquidSelection(index: Int, count: Int, palette: GxzPalette, modifi
     val tail = animateFloatAsState(index.toFloat(), Motion.soft(), label = "玻璃回弹")
     Canvas(modifier) {
         val slot = size.width / count
-        val inset = 4.dp.toPx()
+        val unit = minOf(1.dp.toPx(), size.height / 58f)
+        val inset = 4 * unit
         val x = if (reduced) index.toFloat() else front.value.coerceIn(0f, count - 1f)
         val stretch = if (reduced) 0f else (tail.value - x).coerceIn(-.32f, .32f)
         val start = (x + minOf(stretch, 0f)) * slot + inset
         val width = (1 + abs(stretch)) * slot - inset * 2
-        val squeeze = abs(stretch) * 5.dp.toPx()
+        val squeeze = abs(stretch) * 5 * unit
         val top = Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - start - width else start, inset + squeeze)
         val bounds = Size(width, size.height - 2 * top.y)
         val radius = CornerRadius(bounds.height / 2)
         val middle = top + Offset(width / 2, bounds.height / 2)
-        val fill = Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) .20f else .85f),
-            Color.White.copy(alpha = if (dark) .085f else .46f), Color.White.copy(alpha = if (dark) .14f else .68f)),
+        val fill = Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) .25f else .94f),
+            Color.White.copy(alpha = if (dark) .08f else .40f), Color.White.copy(alpha = if (dark) .16f else .80f)),
             top.y, top.y + bounds.height)
+        drawRoundRect(palette.accent.copy(alpha = if (dark) .09f else .095f), top, bounds, radius)
         drawRoundRect(fill, top, bounds, radius)
         val edge = Brush.linearGradient(listOf(Color.White.copy(alpha = if (dark) .52f else 1f),
             Color.White.copy(alpha = .12f), Color.White.copy(alpha = if (dark) .32f else .95f)),
             top, top + Offset(width, bounds.height))
-        drawRoundRect(edge, top, bounds, radius, style = Stroke(.85.dp.toPx()))
+        drawRoundRect(edge, top, bounds, radius, style = Stroke(unit))
         // Keep the indicator exactly centred in the moving lens, including during a reversal.
-        drawCircle(palette.accent, 2.dp.toPx(), Offset(middle.x, size.height - 11.dp.toPx()))
+        // A proportional dot in the miniature can be less than two pixels on mdpi.
+        val dotRadius = (2 * unit).coerceAtLeast(1.5.dp.toPx())
+        drawCircle(palette.accent, dotRadius, Offset(middle.x, size.height - 11 * unit))
     }
 }

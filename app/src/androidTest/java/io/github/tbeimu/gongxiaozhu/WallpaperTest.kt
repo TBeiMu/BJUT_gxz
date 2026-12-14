@@ -88,7 +88,7 @@ class WallpaperTest {
         return file
     }
 
-    private fun show(fontScale: Float = 1f) {
+    private fun show(fontScale: Float = 1f, reduceMotion: Boolean = false) {
         compose.runOnUiThread { WallpaperTestActivity.scene = {
             state = rememberWallpaper()
             GongXiaoZhuTheme(state.preferences) {
@@ -104,7 +104,8 @@ class WallpaperTest {
                 observedGlassAlpha = palette.glass.alpha
             }
             val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale),
+                LocalReducedMotion provides (reduceMotion || LocalReducedMotion.current)) {
                 AppBackdrop(state) {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
                         WallpaperSettingsPanel(state)
@@ -346,9 +347,12 @@ class WallpaperTest {
         val toggle = compose.onNodeWithTag("liquid_glass_toggle")
         toggle.performScrollTo().assertIsDisplayed()
         toggle.assertIsOff()
+        compose.onNodeWithTag("glass_preview_dock").assertDoesNotExist()
         toggle.performClick()
         compose.waitUntil(5000) { !state.busy && store.loadPreferences().liquidGlassEnabled }
         toggle.assertIsOn()
+        compose.onNodeWithTag("glass_preview_dock").assertIsDisplayed().assertHasNoClickAction()
+        compose.onNodeWithText("卡片通透度 58%", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(42, state.preferences.activeOpacity)
         preview("liquid-glass-enabled")
         compose.onNodeWithTag("card_transparency_20").performScrollTo().performClick()
@@ -360,14 +364,134 @@ class WallpaperTest {
         assertTrue(state.preferences.liquidGlassEnabled)
         assertEquals(80, state.preferences.activeOpacity)
         toggle.performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("卡片通透度 20%", useUnmergedTree = true).assertIsDisplayed()
         toggle.performClick()
         compose.waitUntil(5000) { !state.busy && !store.loadPreferences().liquidGlassEnabled }
         assertFalse(state.preferences.liquidGlassEnabled)
+        compose.onNodeWithTag("glass_preview_dock").assertDoesNotExist()
         assertEquals(96, state.preferences.activeOpacity)
         toggle.performClick()
         compose.waitUntil(5000) { !state.busy && state.preferences.activeOpacity == 80 }
         compose.onNodeWithTag("wallpaper_restore").performScrollTo().performClick()
         compose.waitUntil(5000) { !state.busy && store.loadPreferences() == WallpaperPreferences() }
+    }
+
+    @Test fun glassPreviewTracksThemeAccentAndUnsavedTransparencyWithoutChangingItsLayout() {
+        val saved = WallpaperPreferences(liquidGlassEnabled = true, preset = WallpaperPreset.LAVENDER,
+            themeMode = AppThemeMode.DARK, accentPreset = AccentPreset.GREEN)
+        store.save(saved)
+        show()
+        val sample = compose.onNodeWithTag("wallpaper_preview")
+        val dock = compose.onNodeWithTag("glass_preview_dock")
+        val bounds = dock.fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("深色 · 松绿 · 薰衣草").assertIsDisplayed()
+        preview("glass-settings-dark")
+        val accent = accentColors(AccentPreset.GREEN, true).first
+        val pixels = dock.captureToImage().toPixelMap()
+        val dot = pixels[pixels.width / 6, (pixels.height * 47 / 58)]
+        assertEquals(accent.green, dot.green, .055f)
+        assertEquals(accent.red, dot.red, .055f)
+        val original = sample.captureToImage().asAndroidBitmap()
+        for (opacity in listOf(0, 100)) {
+            compose.runOnIdle { state.previewCardOpacity(opacity.toFloat()) }
+            compose.onNodeWithText("卡片通透度 ${100 - opacity}%", useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(bounds, dock.fetchSemanticsNode().boundsInRoot)
+            assertFalse(original.sameAs(sample.captureToImage().asAndroidBitmap()))
+            assertEquals(saved, store.loadPreferences())
+            preview("glass-settings-dark-${100 - opacity}")
+        }
+        compose.runOnIdle { state.previewCardOpacity(42f) }
+        compose.onNodeWithTag("appearance_combo_SKY").performScrollTo().performClick()
+        compose.waitUntil(5000) { !state.busy && state.preferences.themeMode == AppThemeMode.LIGHT }
+        sample.performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("浅色 · 晴空蓝 · 薰衣草").assertExists()
+        assertTrue(dock.captureToImage().toPixelMap()[pixels.width / 6, pixels.height * 47 / 58].blue > .65f)
+    }
+
+    @Test fun glassChoicesKeepSelectionWithReducedMotion() {
+        store.save(WallpaperPreferences(liquidGlassEnabled = true, themeMode = AppThemeMode.DARK,
+            accentPreset = AccentPreset.GREEN, preset = WallpaperPreset.LAVENDER))
+        show(reduceMotion = true)
+        compose.onNodeWithTag("theme_mode_DARK").performScrollTo().assertIsSelected()
+        compose.onNodeWithTag("card_transparency_58").performScrollTo().assertIsSelected()
+        preview("glass-controls-dark")
+        compose.onNodeWithTag("card_transparency_100").performScrollTo().assertIsDisplayed().performClick()
+        compose.waitUntil(5000) { !state.busy && store.loadPreferences().activeOpacity == 0 }
+        compose.onNodeWithTag("card_transparency_100").assertIsSelected()
+        compose.onNodeWithTag("theme_mode_LIGHT").performScrollTo().performClick()
+        compose.waitUntil(5000) { !state.busy && store.loadPreferences().themeMode == AppThemeMode.LIGHT }
+        compose.onNodeWithTag("theme_mode_LIGHT").assertIsSelected()
+        compose.onNodeWithTag("theme_mode_DARK").assertIsNotSelected()
+        compose.onNodeWithTag("card_transparency_100").performScrollTo().assertIsSelected()
+        assertWholePercentage()
+        preview("glass-controls-light")
+    }
+
+    private fun assertWholePercentage() {
+        compose.onNode(hasText("100%") and hasAnyAncestor(hasTestTag("card_transparency_100")), useUnmergedTree = true)
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { get ->
+                val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                assertTrue(get(results))
+                val layout = results.single()
+                assertEquals(1, layout.lineCount)
+                assertEquals(4, layout.getLineEnd(0, visibleEnd = true))
+                assertFalse(layout.isLineEllipsized(0))
+                // Semantics can report intrinsic paragraph overflow even when the entire
+                // line fits. Check the rendered extents against the assigned width.
+                val width = minOf(layout.size.width, layout.layoutInput.constraints.maxWidth)
+                assertTrue(layout.getLineLeft(0) >= 0f && layout.getLineRight(0) <= width)
+                repeat(4) { index ->
+                    val bounds = layout.getBoundingBox(index)
+                    assertTrue("$index $bounds in $width", bounds.width > 0f && bounds.left >= 0f && bounds.right <= width)
+                }
+            }
+    }
+
+    @Test fun glassPreviewSamplesItsOwnPhotoAndKeepsItAlignedWhenScrolled() {
+        val photo = Bitmap.createBitmap(320, 176, Bitmap.Config.ARGB_8888).apply {
+            for (x in 0 until width) for (y in 0 until height) setPixel(x, y,
+                if (x % 8 < 4) android.graphics.Color.BLACK
+                else if (y < 88) android.graphics.Color.RED else android.graphics.Color.BLUE)
+        }
+        val local = WallpaperState().apply {
+            image = photo.asImageBitmap()
+            preferences = WallpaperPreferences(mode = WallpaperMode.PHOTO, photoName = "wallpaper.jpg", photoBlurDp = 0,
+                themeMode = AppThemeMode.LIGHT, liquidGlassEnabled = true)
+        }
+        lateinit var scroll: androidx.compose.foundation.ScrollState
+        compose.runOnUiThread { WallpaperTestActivity.scene = {
+            GongXiaoZhuTheme(local.preferences) {
+                AppBackdrop(local) {
+                    scroll = rememberScrollState()
+                    Column(Modifier.fillMaxSize().verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Spacer(Modifier.height(100.dp))
+                        AppearancePreview(local, gxz, Modifier.size(280.dp, 154.dp).testTag("sample"))
+                        Spacer(Modifier.height(1000.dp))
+                    }
+                }
+            }
+        } }
+        val sample = compose.onNodeWithTag("sample")
+        val before = sample.captureToImage().toPixelMap()
+        compose.runOnIdle { scroll.dispatchRawDelta(before.height / 2f) }
+        val after = sample.captureToImage().toPixelMap()
+        // Blank strip just below the timetable cells, inside the glass.
+        val y = (before.height * .65f).toInt()
+        val band = before.width / 8 until before.width * 45 / 100
+        for (x in band step 9) {
+            assertTrue("Lower half of the preview should be blue", after[x, y].blue > after[x, y].red + .05f)
+            assertEquals(before[x, y].blue, after[x, y].blue, .016f)
+        }
+        compose.runOnIdle { local.preferences = local.preferences.withOpacity(0) }
+        val clear = sample.captureToImage().toPixelMap()
+        fun variation(map: androidx.compose.ui.graphics.PixelMap) = band.sumOf { x ->
+            abs(map[x, y].blue - map[x - 1, y].blue).toDouble()
+        }
+        assertTrue(variation(clear) > 1.0)
+        assertTrue(variation(after) < variation(clear) * .15)
+        compose.runOnIdle { local.preferences = local.preferences.withOpacity(100) }
+        val opaque = sample.captureToImage().toPixelMap()
+        assertTrue(band.all { opaque[it, y] == Color.White })
     }
 
     @Test fun glassControlsSurviveScrollingAtDoubleFontScaleAndFailedSave() {
@@ -379,6 +503,8 @@ class WallpaperTest {
         compose.waitUntil(5000) { !state.busy && state.preferences.themeMode == AppThemeMode.DARK }
         compose.onNodeWithTag("card_transparency_58").performScrollTo().assertIsDisplayed().performClick()
         compose.waitUntil(5000) { !state.busy && state.preferences.activeOpacity == 42 }
+        compose.onNodeWithTag("card_transparency_100").performScrollTo().assertIsDisplayed()
+        assertWholePercentage()
         val saved = store.loadPreferences()
         assertTrue(saved.liquidGlassEnabled)
         assertEquals(76, saved.cardOpacityPercent)
@@ -470,6 +596,35 @@ class WallpaperTest {
                 frames(dock, "tab-${tab.ordinal}", 36)
             }
         } finally { compose.mainClock.autoAdvance = true }
+    }
+
+    @Test fun glassBendsTheWallpaperAtBothEdgesButKeepsTheCentreAligned() {
+        val preferences = WallpaperPreferences(liquidGlassEnabled = true, themeMode = AppThemeMode.LIGHT)
+        compose.runOnUiThread { WallpaperTestActivity.scene = {
+            GongXiaoZhuTheme(preferences) {
+                val source = rememberScheduleBackdrop()
+                Box(Modifier.size(200.dp, 120.dp).testTag("refraction")) {
+                    androidx.compose.foundation.Canvas(Modifier.matchParentSize().recordScheduleBackdrop(source)) {
+                        drawRect(Color.Black)
+                        fun stripe(start: Int, width: Int, color: Color) = drawRect(color,
+                            androidx.compose.ui.geometry.Offset(start.dp.toPx(), 0f),
+                            androidx.compose.ui.geometry.Size(width.dp.toPx(), size.height))
+                        stripe(12, 11, Color.Red)
+                        stripe(177, 11, Color.Red)
+                        stripe(71, 4, Color.Blue)
+                    }
+                    CompositionLocalProvider(LocalGlassBackdrop provides source) {
+                        Box(Modifier.matchParentSize().glass(gxz))
+                    }
+                }
+            }
+        } }
+        val pixels = compose.onNodeWithTag("refraction").captureToImage().toPixelMap()
+        fun at(dp: Int) = pixels[pixels.width * dp / 200, pixels.height / 2]
+        // A plain translucent fill would leave both edge probes grey.
+        for (x in listOf(3, 197)) assertTrue("edge $x ${at(x)}", at(x).red - at(x).green > .3f)
+        assertTrue(at(73).blue - at(73).green > .3f)
+        for (x in listOf(69, 77)) assertTrue(abs(at(x).blue - at(x).green) < .1f)
     }
 
     @Test fun glassBlursOnlyThePhotoInsideTheCardAndHonoursTransparencyLimits() {

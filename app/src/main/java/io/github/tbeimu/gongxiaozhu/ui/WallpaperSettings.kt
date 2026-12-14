@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -28,12 +29,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
@@ -43,6 +46,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
@@ -73,14 +77,19 @@ private fun LiquidGlassSettings(wallpaper: WallpaperState) {
                 enabled = !wallpaper.busy, role = Role.Switch, onValueChange = wallpaper.selectLiquidGlass)
             .padding(horizontal = 16.dp, vertical = 12.dp).heightIn(min = 48.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(
-                Brush.linearGradient(listOf(palette.accent.copy(alpha = .2f), palette.glassStrong))),
+            val badge = if (enabled) Modifier.background(Brush.radialGradient(listOf(
+                palette.accent.copy(alpha = .06f), palette.accent.copy(alpha = .32f)),
+                center = with(LocalDensity.current) { Offset(12.dp.toPx(), 9.dp.toPx()) },
+                radius = with(LocalDensity.current) { 34.dp.toPx() })).border(1.dp, liquidRim(palette.dark), CircleShape)
+            else Modifier.background(Brush.linearGradient(listOf(palette.accent.copy(alpha = .2f), palette.glassStrong)))
+            Box(Modifier.size(40.dp).clip(CircleShape).then(badge),
                 contentAlignment = Alignment.Center) {
-                LineGlyph(AppGlyph.SPARKLES, Modifier.size(20.dp), palette.accent)
+                LineGlyph(AppGlyph.SPARKLES, Modifier.size(if (enabled) 24.dp else 20.dp), palette.accent)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text("液态玻璃", style = MaterialTheme.typography.titleMedium, color = palette.ink)
-                Text("卡片与底栏透出背景色", style = MaterialTheme.typography.bodySmall,
+                Text(if (enabled) "卡片通透度 ${100 - wallpaper.preferences.activeOpacity}%" else "卡片与底栏透出背景色",
+                    style = MaterialTheme.typography.bodySmall,
                     color = palette.inkSoft)
             }
             Switch(checked = enabled, onCheckedChange = null, enabled = !wallpaper.busy,
@@ -127,10 +136,12 @@ private fun AppearanceHeroHeading(wallpaper: WallpaperState) {
 @Composable
 private fun AppearanceHeroSummary(wallpaper: WallpaperState) {
     val preferences = wallpaper.preferences
+    val detail = if (!preferences.liquidGlassEnabled) "通透 ${100 - preferences.activeOpacity}%"
+        else if (preferences.mode == WallpaperMode.PRESET) preferences.preset.title else wallpaperModeLabel(preferences.mode)
     Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(7.dp).clip(CircleShape).background(gxz.accent))
-        Text("${preferences.themeMode.title} · ${preferences.accentPreset.title} · 通透 ${100 - preferences.activeOpacity}%",
+        Text("${preferences.themeMode.title} · ${preferences.accentPreset.title} · $detail",
             Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = gxz.inkSoft)
     }
 }
@@ -140,7 +151,8 @@ private fun AppearanceHeroSample(wallpaper: WallpaperState, modifier: Modifier) 
     val shape = RoundedCornerShape(18.dp)
     AppearancePreview(wallpaper, gxz, modifier.clip(shape).border(.7.dp, gxz.hairline, shape)
         .testTag("wallpaper_preview").semantics {
-            contentDescription = "界面效果示例，含课程配色、强调标记和半透明卡片"
+            contentDescription = if (wallpaper.preferences.liquidGlassEnabled) "液态玻璃效果示例，含课表、信息卡片和底栏"
+                else "界面效果示例，含课程配色、强调标记和半透明卡片"
         })
 }
 
@@ -392,6 +404,30 @@ private fun ThemeAndAccentSettings(wallpaper: WallpaperState) {
 
 private data class SegmentOption(val key: String, val title: String, val tag: String, val theme: AppThemeMode? = null)
 
+/** A small highlight over the parent card, without taking another sample of the wallpaper. */
+@Composable
+private fun Modifier.glassChoice(palette: GxzPalette, selected: Boolean, shape: RoundedCornerShape): Modifier {
+    val target = if (selected) 1f else 0f
+    val amount = if (LocalReducedMotion.current) null else
+        animateFloatAsState(target, tween(Motion.SHORT), label = "选项高光")
+    val dark = palette.dark
+    return drawWithCache {
+        val highlight = Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) .21f else .86f),
+            Color.White.copy(alpha = if (dark) .06f else .4f), Color.White.copy(alpha = if (dark) .12f else .66f)))
+        val rim = liquidRim(dark)
+        val stroke = Stroke(1.6.dp.toPx())
+        val corner = CornerRadius(shape.topStart.toPx(size, this))
+        onDrawBehind {
+            val strength = amount?.value ?: target
+            if (strength > 0f) {
+                drawRect(palette.accent, alpha = strength * .09f)
+                drawRect(highlight, alpha = strength)
+                drawRoundRect(rim, cornerRadius = corner, style = stroke, alpha = strength)
+            }
+        }
+    }
+}
+
 @Composable
 private fun AppearanceSegments(options: List<SegmentOption>, selected: String, enabled: Boolean, onSelect: (String) -> Unit) {
     val palette = gxz
@@ -417,11 +453,13 @@ private fun AppearanceSegment(
     val palette = gxz
     val shape = RoundedCornerShape(14.dp)
     val interaction = remember { MutableInteractionSource() }
-    val target = if (selected) palette.glassStrong else Color.Transparent
-    val fill = if (LocalReducedMotion.current) target
-        else animateColorAsState(target, tween(Motion.SHORT), label = "选项底色").value
-    val item = modifier.heightIn(min = 48.dp).pressScale(interaction, .98f).clip(shape).background(fill)
-        .border(.7.dp, if (selected) palette.hairline else Color.Transparent, shape).testTag(option.tag)
+    val surface = if (palette.liquidGlassEnabled) Modifier.glassChoice(palette, selected, shape) else {
+        val target = if (selected) palette.glassStrong else Color.Transparent
+        val fill = if (LocalReducedMotion.current) target
+            else animateColorAsState(target, tween(Motion.SHORT), label = "选项底色").value
+        Modifier.background(fill).border(.7.dp, if (selected) palette.hairline else Color.Transparent, shape)
+    }
+    val item = modifier.heightIn(min = 48.dp).pressScale(interaction, .98f).clip(shape).then(surface).testTag(option.tag)
         .selectable(selected, interactionSource = interaction, indication = null,
             enabled = enabled, role = Role.RadioButton, onClick = onClick)
         .padding(horizontal = 6.dp, vertical = 10.dp)
@@ -492,7 +530,16 @@ private fun CardTransparencySettings(wallpaper: WallpaperState) {
             BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
                 val choices = if (palette.liquidGlassEnabled) listOf(20 to "轻透", 58 to "默认", 100 to "全透")
                     else listOf(4 to "默认", 20 to "轻透", 100 to "全透")
-                val expanded = (maxWidth - 16.dp) / 3 < (44f * LocalDensity.current.fontScale + 24f).dp
+                // Reserve the widest selected label before arranging the row, so tapping a
+                // choice never changes the layout. Account for font fallback and rounding.
+                val measurer = rememberTextMeasurer()
+                val style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                val expanded = with(LocalDensity.current) {
+                    val required = choices.maxOf { (value, title) ->
+                        measurer.measure(title, style).size.width + measurer.measure("$value%", style).size.width
+                    } + 2 * 6.dp.roundToPx() + 5.dp.roundToPx() + 2
+                    constraints.maxWidth < 3 * required + 2 * 8.dp.roundToPx()
+                }
                 if (expanded) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     choices.forEach { (transparency, title) ->
                         TransparencyChoice(wallpaper, transparency, title, Modifier.fillMaxWidth())
@@ -513,19 +560,22 @@ private fun TransparencyChoice(wallpaper: WallpaperState, transparency: Int, tit
     val selected = 100 - wallpaper.preferences.activeOpacity == transparency
     val shape = RoundedCornerShape(13.dp)
     val interaction = remember { MutableInteractionSource() }
-    Row(modifier.heightIn(min = 44.dp).pressScale(interaction, .975f).clip(shape)
-        .background(if (selected) palette.well else Color.Transparent)
-        .border(.7.dp, if (selected) palette.ink.copy(alpha = .18f) else palette.hairline, shape)
+    val surface = if (palette.liquidGlassEnabled) Modifier.background(palette.well).glassChoice(palette, selected, shape)
+        else Modifier.background(if (selected) palette.well else Color.Transparent)
+            .border(.7.dp, if (selected) palette.ink.copy(alpha = .18f) else palette.hairline, shape)
+    val weight = if (palette.liquidGlassEnabled && selected) FontWeight.SemiBold else MaterialTheme.typography.labelMedium.fontWeight
+    Row(modifier.heightIn(min = 44.dp).pressScale(interaction, .975f).clip(shape).then(surface)
         .testTag("card_transparency_$transparency")
         .selectable(selected, interactionSource = interaction, indication = null, enabled = !wallpaper.busy,
             role = Role.RadioButton, onClick = {
                 wallpaper.previewCardOpacity((100 - transparency).toFloat())
                 wallpaper.saveCardOpacity()
-            }).padding(horizontal = 10.dp, vertical = 8.dp),
+            }).padding(horizontal = 6.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.labelMedium, color = palette.ink)
-        Text("$transparency%", style = MaterialTheme.typography.labelMedium, color = palette.inkSoft)
+        Text(title, style = MaterialTheme.typography.labelMedium, color = palette.ink, fontWeight = weight)
+        Text("$transparency%", style = MaterialTheme.typography.labelMedium, color = palette.inkSoft,
+            fontWeight = weight, maxLines = 1)
     }
 }
 
