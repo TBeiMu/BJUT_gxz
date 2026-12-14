@@ -33,6 +33,9 @@ v0.6.2 新增可选的[液态玻璃](docs/testing/液态玻璃验证.md)。打�
 
 ## 安装与版本
 
-当前为 **0.6.1／42，2026 年 12 月 10 日修订**，修复默认自动模式下公共与宿舍 Wi-Fi 的连接确认、真实超时提示及后台返回行为。[发布说明与下载](https://github.com/TBeiMu/BJUT_gxz/releases/tag/v0.6.1)提供 Android 12 及以上的固定签名 APK，以及 iOS 17 及以上的未签名 IPA。
+当前版本为 **[v0.6.2／43](https://github.com/TBeiMu/BJUT_gxz/releases/tag/v0.6.2)**，于 2026 年 12 月 14 日发布。升级后保留原有外观，液态玻璃默认关闭。
 
-**已安装 0.6.1 的安卓用户须手动下载 APK 覆盖安装，同版本不会触发应用内更新；请勿卸载，以保留本机资料。**较早版本可使用应用内更新。iOS 的签名与安装自行处理，按用户要求未验证；真实校园／宿舍网络未做现场实测。构建、安卓检查和公开文件核对见 [v0.6.1 验证记录](docs/testing/v0.6.1验证.md)。
+- **Android 12 及以上**可在「我的 → 检查更新」升级，或[下载固定签名 APK](https://github.com/TBeiMu/BJUT_gxz/releases/download/v0.6.2/gongxiaozhu.apk) 覆盖安装。请勿卸载旧版，以保留本机资料。
+- **iOS 17 及以上**可[下载未签名 IPA](https://github.com/TBeiMu/BJUT_gxz/releases/download/v0.6.2/gongxiaozhu-ios-unsigned.ipa)，需自行签名安装。iOS 按用户要求未验证。
+
+Android 12 和 16 模拟器已完成从 v0.6.1 覆盖升级及外观设置保留检查。未做实体手机和真实校园网络专项测试。详见 [v0.6.2 验证记录](docs/testing/v0.6.2验证.md)。
