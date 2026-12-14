@@ -318,16 +318,14 @@ private fun Dock(tab: Tab, onSelect: (Tab) -> Unit) {
     val palette = gxz
     val haptic = LocalHapticFeedback.current
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(top = 6.dp, bottom = 12.dp), contentAlignment = Alignment.Center) {
-        BoxWithConstraints(Modifier.width(300.dp).glass(palette, CircleShape, strong = true)) {
-            val slot = maxWidth / Tab.entries.size
-            val x by animateDpAsState(slot * tab.ordinal + slot / 2 - 2.dp, spring(dampingRatio = .7f, stiffness = 420f),
-                label = "底栏选中点")
+        BoxWithConstraints(Modifier.width(300.dp).testTag("app_dock").glass(palette, CircleShape, strong = true)) {
+            if (palette.liquidGlassEnabled) LiquidSelection(tab.ordinal, Tab.entries.size, palette, Modifier.matchParentSize())
             Row(Modifier.fillMaxWidth().selectableGroup()) {
                 Tab.entries.forEach { item ->
                     val chosen = tab == item
                     val color by animateColorAsState(if (chosen) palette.ink else palette.inkFaint, tween(Motion.MEDIUM), label = "底栏文字颜色")
                     val interaction = remember { MutableInteractionSource() }
-                    Box(Modifier.weight(1f).heightIn(min = 58.dp).pressScale(interaction, .9f)
+                    Box(Modifier.weight(1f).heightIn(min = 58.dp).pressScale(interaction, if (palette.liquidGlassEnabled) .96f else .9f)
                         .selectable(selected = chosen, interactionSource = interaction, indication = null, role = Role.Tab,
                             onClick = {
                                 if (!chosen) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -338,8 +336,14 @@ private fun Dock(tab: Tab, onSelect: (Tab) -> Unit) {
                     }
                 }
             }
-            Box(Modifier.align(Alignment.BottomStart).offset { IntOffset(x.roundToPx(), -9.dp.roundToPx()) }
-                .size(4.dp).clip(CircleShape).background(palette.accent))
+            if (!palette.liquidGlassEnabled) {
+                val slot = maxWidth / Tab.entries.size
+                val target = slot * tab.ordinal + slot / 2 - 2.dp
+                val x = if (LocalReducedMotion.current) target else animateDpAsState(target,
+                    spring(dampingRatio = .7f, stiffness = 420f), label = "底栏选中点").value
+                Box(Modifier.align(Alignment.BottomStart).offset { IntOffset(x.roundToPx(), -9.dp.roundToPx()) }
+                    .size(4.dp).clip(CircleShape).background(palette.accent))
+            }
         }
     }
 }

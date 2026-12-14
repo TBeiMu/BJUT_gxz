@@ -17,6 +17,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -26,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -52,11 +54,38 @@ internal fun WallpaperSettingsPanel(wallpaper: WallpaperState) {
     Column(Modifier.fillMaxWidth().testTag("appearance_panel"),
         verticalArrangement = Arrangement.spacedBy(24.dp)) {
         AppearanceHero(wallpaper)
+        LiquidGlassSettings(wallpaper)
         RecommendedAppearances(wallpaper)
         BackgroundSettings(wallpaper)
         ThemeAndAccentSettings(wallpaper)
         CardTransparencySettings(wallpaper)
         AppearanceFooter(wallpaper)
+    }
+}
+
+@Composable
+private fun LiquidGlassSettings(wallpaper: WallpaperState) {
+    val palette = gxz
+    val enabled = wallpaper.preferences.liquidGlassEnabled
+    GlassCard(padding = PaddingValues(0.dp), spacing = 0.dp) {
+        Row(Modifier.fillMaxWidth().testTag("liquid_glass_toggle")
+            .toggleable(enabled, interactionSource = null, indication = glassIndication(palette),
+                enabled = !wallpaper.busy, role = Role.Switch, onValueChange = wallpaper.selectLiquidGlass)
+            .padding(horizontal = 16.dp, vertical = 12.dp).heightIn(min = 48.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(
+                Brush.linearGradient(listOf(palette.accent.copy(alpha = .2f), palette.glassStrong))),
+                contentAlignment = Alignment.Center) {
+                LineGlyph(AppGlyph.SPARKLES, Modifier.size(20.dp), palette.accent)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("液态玻璃", style = MaterialTheme.typography.titleMedium, color = palette.ink)
+                Text("卡片与底栏透出背景色", style = MaterialTheme.typography.bodySmall,
+                    color = palette.inkSoft)
+            }
+            Switch(checked = enabled, onCheckedChange = null, enabled = !wallpaper.busy,
+                colors = SwitchDefaults.colors(checkedTrackColor = palette.accent, checkedThumbColor = palette.onAccent))
+        }
     }
 }
 
@@ -101,7 +130,7 @@ private fun AppearanceHeroSummary(wallpaper: WallpaperState) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(7.dp).clip(CircleShape).background(gxz.accent))
-        Text("${preferences.themeMode.title} · ${preferences.accentPreset.title} · 通透 ${100 - preferences.cardOpacityPercent}%",
+        Text("${preferences.themeMode.title} · ${preferences.accentPreset.title} · 通透 ${100 - preferences.activeOpacity}%",
             Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = gxz.inkSoft)
     }
 }
@@ -116,14 +145,16 @@ private fun AppearanceHeroSample(wallpaper: WallpaperState, modifier: Modifier) 
 }
 
 private enum class AppearanceCombo(
-    val title: String, val mode: AppThemeMode, val accent: AccentPreset, val cardOpacityPercent: Int,
+    val title: String, val mode: AppThemeMode, val accent: AccentPreset, val cardOpacityPercent: Int, val liquidOpacityPercent: Int,
 ) {
-    PAPER("纸感经典", AppThemeMode.SYSTEM, AccentPreset.VERMILION, 96),
-    SKY("清爽晴空", AppThemeMode.LIGHT, AccentPreset.BLUE, 92),
-    NIGHT("深夜松绿", AppThemeMode.DARK, AccentPreset.GREEN, 92);
+    PAPER("纸感经典", AppThemeMode.SYSTEM, AccentPreset.VERMILION, 96, 42),
+    SKY("清爽晴空", AppThemeMode.LIGHT, AccentPreset.BLUE, 92, 38),
+    NIGHT("深夜松绿", AppThemeMode.DARK, AccentPreset.GREEN, 92, 38);
+
+    fun opacity(liquid: Boolean) = if (liquid) liquidOpacityPercent else cardOpacityPercent
 
     fun matches(preferences: WallpaperPreferences) = preferences.themeMode == mode &&
-        preferences.accentPreset == accent && preferences.cardOpacityPercent == cardOpacityPercent
+        preferences.accentPreset == accent && preferences.activeOpacity == opacity(preferences.liquidGlassEnabled)
 
     val description: String get() = "${mode.title} · ${accent.title}"
 }
@@ -157,7 +188,7 @@ private fun AppearanceComboCard(
     val palette = gxz
     val selected = combo.matches(wallpaper.preferences)
     val sample = wallpaper.preferences.copy(themeMode = combo.mode,
-        accentPreset = combo.accent, cardOpacityPercent = combo.cardOpacityPercent)
+        accentPreset = combo.accent).withOpacity(combo.opacity(palette.liquidGlassEnabled))
     val previewPalette = appearancePalette(sample, systemDark)
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(20.dp)
@@ -166,16 +197,16 @@ private fun AppearanceComboCard(
         .testTag("appearance_combo_${combo.name}")
         .selectable(selected, interactionSource = interaction, indication = null,
             enabled = !wallpaper.busy, role = Role.RadioButton,
-            onClick = { wallpaper.applyAppearance(combo.mode, combo.accent, combo.cardOpacityPercent) })
+            onClick = { wallpaper.applyAppearance(combo.mode, combo.accent, combo.opacity(palette.liquidGlassEnabled)) })
         .padding(9.dp)
     if (expanded) Row(card, horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically) {
         AppearancePreview(wallpaper, previewPalette,
             Modifier.width(thumbnailWidth).aspectRatio(160f / 110f).clip(RoundedCornerShape(12.dp)), compact = true)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(combo.title, style = MaterialTheme.typography.labelLarge, color = palette.ink)
+            Text(if (palette.liquidGlassEnabled && combo == AppearanceCombo.PAPER) "晶透经典" else combo.title, style = MaterialTheme.typography.labelLarge, color = palette.ink)
             Text(combo.description, style = MaterialTheme.typography.bodySmall, color = palette.inkSoft)
-            Text("通透 ${100 - combo.cardOpacityPercent}%", style = MaterialTheme.typography.bodySmall,
+            Text("通透 ${100 - combo.opacity(palette.liquidGlassEnabled)}%", style = MaterialTheme.typography.bodySmall,
                 color = palette.inkFaint)
         }
         SelectionMark(selected, Modifier.padding(end = 3.dp))
@@ -186,7 +217,7 @@ private fun AppearanceComboCard(
             if (selected) SelectionMark(true, Modifier.align(Alignment.TopEnd).padding(5.dp))
         }
         Column(Modifier.padding(horizontal = 2.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(combo.title, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), color = palette.ink)
+            Text(if (palette.liquidGlassEnabled && combo == AppearanceCombo.PAPER) "晶透经典" else combo.title, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), color = palette.ink)
             Text(combo.mode.title, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp), color = palette.inkSoft)
         }
     }
@@ -243,14 +274,20 @@ private fun BackgroundPresetGrid(wallpaper: WallpaperState) {
                 Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { preset ->
                         val selected = wallpaper.preferences.preset == preset
-                        val source = wallpaperPresetSwatch(preset)
-                        val colors = if (palette.dark) source.map { lerp(it, Color(0xFF17202A), .64f) } else source
+                        val background = if (palette.liquidGlassEnabled) {
+                            val lights = liquidLights(preset, null, palette.dark)
+                            Modifier.background(if (palette.dark) Color(0xFF090F1D) else Color(0xFFF5F6F8))
+                                .drawBehind { drawLiquidLights(lights, palette.dark) }
+                        } else {
+                            val source = wallpaperPresetSwatch(preset)
+                            val colors = if (palette.dark) source.map { lerp(it, Color(0xFF17202A), .64f) } else source
+                            Modifier.background(Brush.linearGradient(listOf(colors[0], colors[1],
+                                lerp(colors[2], wallpaperPresetBloom(preset), if (palette.dark) .06f else .4f))))
+                        }
                         val shape = RoundedCornerShape(16.dp)
                         val interaction = remember { MutableInteractionSource() }
                         Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 74.dp)
-                            .pressScale(interaction, .97f).clip(shape)
-                            .background(Brush.linearGradient(listOf(colors[0], colors[1],
-                                lerp(colors[2], wallpaperPresetBloom(preset), if (palette.dark) .06f else .4f))))
+                            .pressScale(interaction, .97f).clip(shape).then(background)
                             .border(selectionBorderWidth(selected), selectionBorderColor(selected, palette), shape)
                             .testTag("wallpaper_preset_${preset.name}")
                             .selectable(selected, interactionSource = interaction, indication = null,
@@ -439,7 +476,7 @@ private fun AccentSwatch(selected: Boolean, color: Color, onColor: Color, palett
 @Composable
 private fun CardTransparencySettings(wallpaper: WallpaperState) {
     val palette = gxz
-    val value = 100 - wallpaper.preferences.cardOpacityPercent
+    val value = 100 - wallpaper.preferences.activeOpacity
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
             Text("卡片通透度", Modifier.weight(1f).alignByBaseline(), style = MaterialTheme.typography.titleMedium, color = palette.ink)
@@ -453,7 +490,8 @@ private fun CardTransparencySettings(wallpaper: WallpaperState) {
             SliderEndpoints("更清晰", "更通透")
             Spacer(Modifier.height(2.dp))
             BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
-                val choices = listOf(4 to "默认", 20 to "轻透", 100 to "全透")
+                val choices = if (palette.liquidGlassEnabled) listOf(20 to "轻透", 58 to "默认", 100 to "全透")
+                    else listOf(4 to "默认", 20 to "轻透", 100 to "全透")
                 val expanded = (maxWidth - 16.dp) / 3 < (44f * LocalDensity.current.fontScale + 24f).dp
                 if (expanded) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     choices.forEach { (transparency, title) ->
@@ -472,7 +510,7 @@ private fun CardTransparencySettings(wallpaper: WallpaperState) {
 @Composable
 private fun TransparencyChoice(wallpaper: WallpaperState, transparency: Int, title: String, modifier: Modifier) {
     val palette = gxz
-    val selected = 100 - wallpaper.preferences.cardOpacityPercent == transparency
+    val selected = 100 - wallpaper.preferences.activeOpacity == transparency
     val shape = RoundedCornerShape(13.dp)
     val interaction = remember { MutableInteractionSource() }
     Row(modifier.heightIn(min = 44.dp).pressScale(interaction, .975f).clip(shape)

@@ -42,18 +42,29 @@ internal data class WallpaperPreferences(
     val photoName: String? = null,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val accentPreset: AccentPreset = AccentPreset.VERMILION,
-    val cardOpacityPercent: Int = 96
+    val cardOpacityPercent: Int = 96,
+    val liquidGlassEnabled: Boolean = false,
+    val liquidOpacityPercent: Int = 42
 ) {
+    val activeOpacity: Int get() = if (liquidGlassEnabled) liquidOpacityPercent else cardOpacityPercent
+
+    fun withOpacity(percent: Int): WallpaperPreferences {
+        val value = percent.coerceIn(MIN_CARD_OPACITY_PERCENT, MAX_CARD_OPACITY_PERCENT)
+        return if (liquidGlassEnabled) copy(liquidOpacityPercent = value) else copy(cardOpacityPercent = value)
+    }
+
     fun validate(): WallpaperPreferences {
         require(schemaVersion == 1 && photoBlurDp in 0..24 &&
-            cardOpacityPercent in MIN_CARD_OPACITY_PERCENT..MAX_CARD_OPACITY_PERCENT)
+            cardOpacityPercent in MIN_CARD_OPACITY_PERCENT..MAX_CARD_OPACITY_PERCENT &&
+            liquidOpacityPercent in MIN_CARD_OPACITY_PERCENT..MAX_CARD_OPACITY_PERCENT)
         require(photoName == null || photoName == LEGACY_PHOTO || PHOTO_NAME.matches(photoName))
         require(mode != WallpaperMode.PHOTO || photoName != null)
         return this
     }
 
     fun restoredDefault() = copy(mode = WallpaperMode.PRESET, preset = WallpaperPreset.BLUE_CYAN,
-        themeMode = AppThemeMode.SYSTEM, accentPreset = AccentPreset.VERMILION, cardOpacityPercent = 96)
+        themeMode = AppThemeMode.SYSTEM, accentPreset = AccentPreset.VERMILION, cardOpacityPercent = 96,
+        liquidGlassEnabled = false, liquidOpacityPercent = 42)
 
     companion object {
         const val LEGACY_PHOTO = "wallpaper.jpg"

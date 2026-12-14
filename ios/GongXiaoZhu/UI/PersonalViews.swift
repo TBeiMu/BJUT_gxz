@@ -2,12 +2,13 @@ import SwiftUI
 import UIKit
 
 struct EntryRow: View {
+    @Environment(AppState.self) private var app
     let title: String
     let icon: String
     var busy = false
     let action: () -> Void
     var body: some View {
-        Button(action: action) { HStack(spacing: 14) { Image(systemName: icon).font(.system(size: 20)).frame(width: 26); Text(title).font(.body); Spacer(minLength: 8); ZStack { Image(systemName: "chevron.right").opacity(busy ? 0 : 1); if busy { BrandLoader(size: 20) } }.frame(width: 22, height: 22) }.foregroundStyle(.primary).padding(.vertical, 12).contentShape(Rectangle()) }.buttonStyle(.plain)
+        Button(action: action) { HStack(spacing: 14) { Image(systemName: icon).font(.system(size: 20)).frame(width: 26); Text(title).font(.body); Spacer(minLength: 8); ZStack { Image(systemName: "chevron.right").opacity(busy ? 0 : 1); if busy { BrandLoader(size: 20) } }.frame(width: 22, height: 22) }.foregroundStyle(.primary).padding(.vertical, 12).contentShape(Rectangle()) }.glassPress(app.appearance.preferences.liquidGlassEnabled)
     }
 }
 struct MinePage: View {
@@ -26,7 +27,7 @@ struct MinePage: View {
         }.navigationBarHidden(true)
             .safeAreaInset(edge: .bottom) { Button { openURL(AppInfo.repository) { accepted in if !accepted { app.message = "暂时无法打开项目主页" } } } label: { HStack(spacing: 7) { Image("GitHub").renderingMode(.template).resizable().scaledToFit().frame(width: 18, height: 18); Text("github").font(.subheadline) }.foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 48) }.buttonStyle(.plain) }
     }
-    private func quick(_ title: String, icon: String, page: AppPage) -> some View { Button { app.open(page) } label: { AppCard { HStack(spacing: 10) { Image(systemName: icon).font(.title2); Text(title).font(.headline); Spacer(minLength: 0) }.frame(minHeight: 48) }.foregroundStyle(.primary) }.buttonStyle(.plain) }
+    private func quick(_ title: String, icon: String, page: AppPage) -> some View { Button { app.open(page) } label: { AppCard { HStack(spacing: 10) { Image(systemName: icon).font(.title2); Text(title).font(.headline); Spacer(minLength: 0) }.frame(minHeight: 48) }.foregroundStyle(.primary) }.glassPress(app.appearance.preferences.liquidGlassEnabled) }
 }
 
 struct CampusPage: View {
@@ -172,7 +173,7 @@ private struct ShuttleTimeCell: View {
         if highlighted { return app.appearance.accent }
         if striped { return scheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.045) }
         let base: Color = scheme == .dark ? Color(hex: 0x20232B) : .white
-        return base.opacity(1 - app.appearance.preferences.transparency / 100)
+        return base.opacity(1 - app.appearance.preferences.activeTransparency / 100)
     }
     private var border: Color {
         if highlighted { return app.appearance.accent }

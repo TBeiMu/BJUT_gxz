@@ -2,7 +2,6 @@ package io.github.tbeimu.gongxiaozhu.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -103,7 +102,7 @@ private fun MyAcademicActions(onOpen: (MyDestination) -> Unit) {
             val interaction = remember { MutableInteractionSource() }
             Column(Modifier.weight(1f).fillMaxHeight().heightIn(min = 80.dp)
                 .pressScale(interaction, .975f).glass(palette)
-                .clickable(interaction, LocalIndication.current, role = Role.Button) { onOpen(entry) }
+                .clickable(interaction, glassIndication(palette), role = Role.Button) { onOpen(entry) }
                 .testTag("my_${entry.name}")
                 .padding(horizontal = 12.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -129,7 +128,7 @@ private fun MyGroup(entries: List<MyDestination>, checkingUpdates: Boolean, onOp
             val lean by animateFloatAsState(if (pressed) 1f else 0f, if (pressed) spring(stiffness = 900f) else Motion.bouncy(),
                 label = "条目按压")
             Row(Modifier.fillMaxWidth().heightIn(min = 64.dp)
-                .clickable(interaction, LocalIndication.current, enabled = !checking) { onOpen(entry) }
+                .clickable(interaction, glassIndication(palette), enabled = !checking) { onOpen(entry) }
                 .testTag("my_${entry.name}").padding(horizontal = 16.dp, vertical = 12.dp)
                 .entrance(firstDelay + (index + 1) * Motion.STAGGER, distance = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {

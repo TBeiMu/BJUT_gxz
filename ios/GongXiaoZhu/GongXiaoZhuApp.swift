@@ -48,14 +48,7 @@ struct RootView: View {
                 if let receipt = app.undo, !app.hasModal {
                     HStack { Text(receipt.message).font(.subheadline); Spacer(); Button("撤销") { Task { await app.performUndo() } }.fontWeight(.semibold) }.padding(14).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)).padding(.horizontal, 20).task(id: receipt.id) { await app.activateUndo() }
                 }
-                HStack(spacing: 0) {
-                    ForEach(AppTab.allCases, id: \.self) { tab in
-                        Button { app.tab = tab; app.runAutomatic() } label: {
-                            VStack(spacing: 4) { Image(systemName: tab.symbol).font(.system(size: 20, weight: app.tab == tab ? .semibold : .regular)); Text(tab.title).font(.caption); Circle().fill(app.tab == tab ? Color(hex: 0xE5482E) : .clear).frame(width: 4, height: 4) }
-                                .foregroundStyle(app.tab == tab ? Color(hex: 0x1B1D22) : .gray).frame(maxWidth: .infinity).frame(minHeight: 58).contentShape(Rectangle())
-                        }.accessibilityAddTraits(app.tab == tab ? .isSelected : [])
-                    }
-                }.background(.white, in: Capsule()).overlay(Capsule().strokeBorder(.black.opacity(0.06), lineWidth: 0.5)).padding(.horizontal, 32).padding(.bottom, 5)
+                dock.padding(.horizontal, 32).padding(.bottom, 5)
             }.opacity(splash ? 0 : 1)
         }
         .task { await app.start(); try? await Task.sleep(for: .milliseconds(reduceMotion ? 200 : 1600)); withAnimation(.easeOut(duration: 0.25)) { splash = false } }
@@ -73,6 +66,64 @@ struct RootView: View {
             Button("忽略本次更新") { app.updates.ignore(next) }
             Button("立即更新") { app.updates.select(next); app.open(.update) }
         } message: { next in Text("\(next.versionName)\n\(next.releaseNotes)\n未签名，签名与安装自行处理") }
+    }
+
+    private var dock: some View {
+        let liquid = app.appearance.preferences.liquidGlassEnabled
+        return HStack(spacing: 0) {
+            ForEach(AppTab.allCases, id: \.self) { tab in
+                let chosen = app.tab == tab
+                Button { app.tab = tab; app.runAutomatic() } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: tab.symbol).font(.system(size: 20, weight: chosen ? .semibold : .regular))
+                        Text(tab.title).font(.caption)
+                        Circle().fill(chosen && !liquid ? Color(hex: 0xE5482E) : .clear).frame(width: 4, height: 4)
+                    }
+                    .foregroundStyle(liquid ? (chosen ? Color.primary : Color.secondary) : (chosen ? Color(hex: 0x1B1D22) : .gray))
+                    .frame(maxWidth: .infinity, minHeight: 58).contentShape(Rectangle())
+                }
+                .glassPress(liquid, dock: true)
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
+        }
+        .background {
+            if liquid {
+                let index = AppTab.allCases.firstIndex(of: app.tab) ?? 0
+                DockLens(position: CGFloat(index), count: AppTab.allCases.count, accent: app.appearance.accent)
+                    .animation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0.12), value: index)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .background { GlassSurface(shape: Capsule(), dock: true) }
+    }
+}
+
+private struct DockLens: View, Animatable {
+    @Environment(\.colorScheme) private var scheme
+    var position: CGFloat
+    let count: Int
+    let accent: Color
+    var animatableData: CGFloat {
+        get { position }
+        set { position = newValue }
+    }
+    var body: some View {
+        GeometryReader { geometry in
+            let dark = scheme == .dark
+            let slot = geometry.size.width / CGFloat(count)
+            let x = min(max(position, 0), CGFloat(count - 1))
+            let stretch = abs(sin(.pi * x))
+            let width = min(slot * (1 + 0.28 * stretch), slot * (1 + 2 * min(x, CGFloat(count - 1) - x))) - 8
+            let center = (x + 0.5) * slot
+            Capsule()
+                .fill(LinearGradient(colors: [.white.opacity(dark ? 0.20 : 0.85), .white.opacity(dark ? 0.085 : 0.46),
+                                               .white.opacity(dark ? 0.14 : 0.68)], startPoint: .top, endPoint: .bottom))
+                .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.52 : 1),
+                    .white.opacity(0.12), .white.opacity(dark ? 0.32 : 0.95)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.85))
+                .frame(width: max(0, width), height: max(0, geometry.size.height - 8 - 3 * stretch))
+                .position(x: center, y: geometry.size.height / 2)
+            Circle().fill(accent).frame(width: 4, height: 4).position(x: center, y: geometry.size.height - 9)
+        }
     }
 }
 

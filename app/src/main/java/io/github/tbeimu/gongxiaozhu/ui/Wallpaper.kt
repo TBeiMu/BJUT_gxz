@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -20,6 +21,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,6 +63,7 @@ internal class WallpaperState {
     var selectPreset: (WallpaperPreset) -> Unit = {}
     var selectThemeMode: (AppThemeMode) -> Unit = {}
     var selectAccentPreset: (AccentPreset) -> Unit = {}
+    var selectLiquidGlass: (Boolean) -> Unit = {}
     var previewBlur: (Float) -> Unit = {}
     var saveBlur: () -> Unit = {}
     var previewCardOpacity: (Float) -> Unit = {}
@@ -134,14 +137,12 @@ internal fun rememberWallpaper(): WallpaperState {
     state.selectPreset = { commit(saved.copy(mode = WallpaperMode.PRESET, preset = it)) }
     state.selectThemeMode = { commit(saved.copy(themeMode = it)) }
     state.selectAccentPreset = { commit(saved.copy(accentPreset = it)) }
+    state.selectLiquidGlass = { commit(saved.copy(liquidGlassEnabled = it)) }
     state.previewBlur = { if (!state.busy) state.preferences = state.preferences.copy(photoBlurDp = it.roundToInt().coerceIn(0, 24)) }
     state.saveBlur = { commit(state.preferences) }
-    state.previewCardOpacity = { if (!state.busy) state.preferences = state.preferences.copy(
-        cardOpacityPercent = it.roundToInt().coerceIn(MIN_CARD_OPACITY_PERCENT, MAX_CARD_OPACITY_PERCENT)) }
+    state.previewCardOpacity = { if (!state.busy) state.preferences = state.preferences.withOpacity(it.roundToInt()) }
     state.saveCardOpacity = { commit(state.preferences) }
-    state.applyAppearance = { mode, accent, opacity -> commit(saved.copy(
-        themeMode = mode, accentPreset = accent,
-        cardOpacityPercent = opacity.coerceIn(MIN_CARD_OPACITY_PERCENT, MAX_CARD_OPACITY_PERCENT))) }
+    state.applyAppearance = { mode, accent, opacity -> commit(saved.copy(themeMode = mode, accentPreset = accent).withOpacity(opacity)) }
 
     LaunchedEffect(store) {
         val token = ++operation
@@ -252,19 +253,34 @@ internal fun WallpaperBackground(wallpaper: WallpaperState, modifier: Modifier =
     val colors = if (LocalReducedMotion.current) targetColors else targetColors.mapIndexed { index, color ->
         animateColorAsState(color, wash, label = "背景色$index").value
     }
+    val liquid = gxz.liquidGlassEnabled
+    val preset = if (preferences.mode == WallpaperMode.PRESET) preferences.preset else WallpaperPreset.BLUE_CYAN
+    val hues = if (preferences.mode == WallpaperMode.SYSTEM_COLORS) wallpaper.systemColors else null
+    val photo = wallpaper.image.takeIf { preferences.mode == WallpaperMode.PHOTO }
+    val strength = if (liquid) 1f else 0f
+    val mix = if (LocalReducedMotion.current || photo != null) strength else
+        animateFloatAsState(strength, tween(320, easing = Motion.Emphasized), label = "玻璃光晕").value
+    val lights = if (mix > 0f && photo == null) key(dark) {
+        liquidLights(preset, hues, dark).map { color ->
+            if (LocalReducedMotion.current) color else animateColorAsState(color, wash, label = "玻璃光色").value
+        }
+    } else emptyList()
     Box(modifier.background(Brush.verticalGradient(colors))) {
-        val photo = wallpaper.image.takeIf { preferences.mode == WallpaperMode.PHOTO }
         if (photo != null) {
             Image(photo, contentDescription = null,
                 modifier = Modifier.fillMaxSize().graphicsLayer {
                     renderEffect = if (radius > 0f) BlurEffect(radius, radius, TileMode.Clamp) else null
                 }, contentScale = ContentScale.Crop)
             // A photo needs a firmer veil than a gradient to keep ink legible.
-            Box(Modifier.fillMaxSize().background(wallpaperPhotoVeil(preferences.cardOpacityPercent, dark)))
-        } else Canvas(Modifier.fillMaxSize()) {
-            // A single, barely-there pool of the preset's tint at the top: light, not decoration.
-            drawRect(Brush.radialGradient(listOf(colors[0].copy(alpha = if (dark) .5f else .9f), colors[0].copy(alpha = 0f)),
-                Offset(size.width * .2f, 0f), maxOf(size.width, size.height * .5f)))
+            Box(Modifier.fillMaxSize().background(if (liquid) glassPhotoVeil(dark) else wallpaperPhotoVeil(preferences.activeOpacity, dark)))
+        } else {
+            if (mix < 1f) Canvas(Modifier.fillMaxSize()) {
+                drawRect(Brush.radialGradient(listOf(colors[0].copy(alpha = if (dark) .5f else .9f), colors[0].copy(alpha = 0f)),
+                    Offset(size.width * .2f, 0f), maxOf(size.width, size.height * .5f)), alpha = 1f - mix)
+            }
+            if (mix > 0f) Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = mix }) {
+                drawLiquidLights(lights, dark)
+            }
         }
     }
 }
@@ -283,7 +299,12 @@ internal fun wallpaperPresetBloom(preset: WallpaperPreset): Color = Color(when (
 internal fun AppBackdrop(wallpaper: WallpaperState, content: @Composable () -> Unit) {
     val backdrop = rememberScheduleBackdrop()
     Box(Modifier.fillMaxSize()) {
-        WallpaperBackground(wallpaper, Modifier.fillMaxSize().recordScheduleBackdrop(backdrop))
-        CompositionLocalProvider(LocalWallpaperBackdrop provides backdrop) { content() }
+        val frost = if (gxz.liquidGlassEnabled && wallpaper.preferences.mode == WallpaperMode.PHOTO &&
+            wallpaper.image != null && wallpaper.preferences.photoBlurDp < 12) rememberScheduleBackdrop() else null
+        WallpaperBackground(wallpaper, Modifier.fillMaxSize().recordFrost(frost, backdrop, wallpaper.preferences.photoBlurDp)
+            .recordScheduleBackdrop(backdrop))
+        CompositionLocalProvider(LocalWallpaperBackdrop provides backdrop, LocalGlassBackdrop provides (frost ?: backdrop)) {
+            content()
+        }
     }
 }

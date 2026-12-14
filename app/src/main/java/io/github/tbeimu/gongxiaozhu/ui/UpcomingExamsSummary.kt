@@ -66,7 +66,8 @@ private fun UpcomingExamRow(exam: UpcomingExam, viewingDate: LocalDate, primary:
     val tint = if (primary) palette.accent else palette.ink
     val countdown = upcomingExamCountdownLabel(exam, viewingDate)
     Row(modifier.fillMaxWidth().clip(TileShape)
-        .clickable(enabled = enabled, role = Role.Button, onClickLabel = "查看全部考试", onClick = onClick)
+        .clickable(interactionSource = null, indication = glassIndication(palette), enabled = enabled,
+            role = Role.Button, onClickLabel = "查看全部考试", onClick = onClick)
         .testTag("upcoming_exam_" + exam.record.id).heightIn(min = 68.dp)
         .padding(horizontal = 10.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

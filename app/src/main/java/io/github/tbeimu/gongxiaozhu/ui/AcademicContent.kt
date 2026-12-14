@@ -1,6 +1,5 @@
 package io.github.tbeimu.gongxiaozhu.ui
 
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -352,7 +351,7 @@ private fun AcademicSectionLabel(title: String, count: String) {
 @Composable
 private fun AcademicInfoCard(tag: String, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val interaction = remember { MutableInteractionSource() }
-    Column(Modifier.fillMaxWidth().pressScale(interaction, .987f).glass(gxz).clickable(interaction, LocalIndication.current,
+    Column(Modifier.fillMaxWidth().pressScale(interaction, .987f).glass(gxz).clickable(interaction, glassIndication(gxz),
         role = Role.Button, onClickLabel = "查看详情", onClick = onClick).testTag(tag).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 }

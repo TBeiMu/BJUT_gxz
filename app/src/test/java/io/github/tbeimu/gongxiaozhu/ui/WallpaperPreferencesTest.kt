@@ -70,10 +70,48 @@ class WallpaperPreferencesTest {
         assertEquals(AppThemeMode.SYSTEM, migrated.themeMode)
         assertEquals(AccentPreset.VERMILION, migrated.accentPreset)
         assertEquals(96, migrated.cardOpacityPercent)
+        assertFalse(migrated.liquidGlassEnabled)
         assertFalse(AppThemeMode.SYSTEM.isDark(false))
         assertTrue(AppThemeMode.SYSTEM.isDark(true))
         assertFalse(AppThemeMode.LIGHT.isDark(true))
         assertTrue(AppThemeMode.DARK.isDark(false))
+    }
+
+    @Test fun glassTextKeepsContrastOnExtremePhotosAndAllSixPresets() {
+        for (dark in listOf(false, true)) {
+            val photo = glassPhotoVeil(dark).compositeOver(if (dark) Color.White else Color.Black)
+            val colors = WallpaperPreset.entries.flatMap { liquidLights(it, null, dark) }
+            for (background in colors + photo) for (opacity in 0..100 step 2) {
+                val palette = appearancePalette(WallpaperPreferences(liquidGlassEnabled = true,
+                    mode = if (background == photo) WallpaperMode.PHOTO else WallpaperMode.PRESET,
+                    liquidOpacityPercent = opacity), dark)
+                val card = palette.glass.compositeOver(background)
+                for (ink in listOf(palette.ink, palette.inkSoft, palette.inkFaint)) {
+                    val a = ink.luminance()
+                    val b = card.luminance()
+                    assertTrue("$ink on $card", (maxOf(a, b) + .05f) / (minOf(a, b) + .05f) >= 4.5f)
+                }
+            }
+        }
+    }
+
+    @Test fun liquidGlassPreferenceAndExistingOpacityRoundTripAcrossThemes() {
+        for (dark in listOf(false, true)) for (opacity in listOf(0, 4, 50, 96, 100)) {
+            val preferences = WallpaperPreferences(liquidGlassEnabled = true).withOpacity(opacity)
+            val restored = WallpaperPreferences.decode(WallpaperPreferences.encode(preferences))
+            assertEquals(preferences, restored)
+            val palette = appearancePalette(restored, dark)
+            assertTrue(palette.liquidGlassEnabled)
+            assertEquals(opacity / 100f, palette.glass.alpha, .002f)
+            assertEquals(.48f, palette.glassDock.alpha, .002f)
+            assertEquals(1f, palette.glassStrong.alpha, .002f)
+        }
+        val paper = WallpaperPreferences(cardOpacityPercent = 78)
+        val liquid = paper.copy(liquidGlassEnabled = true)
+        assertEquals(42, liquid.activeOpacity)
+        assertEquals(78, liquid.withOpacity(10).copy(liquidGlassEnabled = false).activeOpacity)
+        assertEquals(WallpaperPreferences(), liquid.withOpacity(10).restoredDefault())
+        assertThrows(IllegalArgumentException::class.java) { liquid.copy(liquidOpacityPercent = 101).validate() }
     }
 
     @Test fun restoringDefaultRetainsPhotoAndItsBlur() {

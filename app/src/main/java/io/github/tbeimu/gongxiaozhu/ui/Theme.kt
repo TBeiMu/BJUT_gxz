@@ -43,7 +43,10 @@ internal data class GxzPalette(
     val onAccent: Color,
     val brandAccent: Color,
     val positive: Color,
-)
+    val liquidGlassEnabled: Boolean = false,
+) {
+    val glassDock: Color get() = if (liquidGlassEnabled) glassStrong.copy(alpha = .48f) else glassStrong
+}
 
 private val LightPalette = GxzPalette(
     dark = false,
@@ -182,15 +185,20 @@ internal fun appearancePalette(appearance: WallpaperPreferences, systemDark: Boo
     val base = if (dark) DarkPalette else LightPalette
     val (accent, onAccent) = accentColors(appearance.accentPreset, dark)
     // Preserve the existing 2–50% appearance; reinforce ink further only beyond 50%.
-    val clearerInk = ((84 - appearance.cardOpacityPercent) / 34f).coerceIn(0f, 1f)
-    val secondaryStrength = clearerInk * .3f + extraCardTransparency(appearance.cardOpacityPercent) * .5f
+    val clearerInk = ((84 - appearance.activeOpacity) / 34f).coerceIn(0f, 1f)
+    val secondaryStrength = clearerInk * .3f + extraCardTransparency(appearance.activeOpacity) * .5f
     return base.copy(accent = accent, onAccent = onAccent,
-        inkSoft = lerp(base.inkSoft, base.ink, secondaryStrength),
-        glass = base.glass.copy(alpha = appearance.cardOpacityPercent / 100f))
+        inkSoft = lerp(base.inkSoft, base.ink, if (appearance.liquidGlassEnabled) maxOf(.48f, secondaryStrength) else secondaryStrength),
+        inkFaint = if (appearance.liquidGlassEnabled) lerp(base.inkFaint, base.ink, if (appearance.mode == WallpaperMode.PHOTO) .87f else .58f) else base.inkFaint,
+        glass = base.glass.copy(alpha = appearance.activeOpacity / 100f),
+        liquidGlassEnabled = appearance.liquidGlassEnabled)
 }
 
 private fun extraCardTransparency(cardOpacityPercent: Int): Float =
     ((50 - cardOpacityPercent) / 50f).coerceIn(0f, 1f)
+
+internal fun glassPhotoVeil(dark: Boolean) = if (dark) Color(0xFF0F1115).copy(alpha = .74f)
+    else Color(0xFFF5F5F5).copy(alpha = .68f)
 
 /** Shared by the real wallpaper and previews, including cards with no background fill. */
 internal fun wallpaperPhotoVeil(cardOpacityPercent: Int, dark: Boolean): Color {

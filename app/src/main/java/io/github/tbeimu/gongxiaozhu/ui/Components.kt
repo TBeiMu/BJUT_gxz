@@ -43,6 +43,7 @@ internal val TileShape = RoundedCornerShape(18.dp)
 
 /** Paint translucent cards once over the backdrop, keeping their original hairline. */
 internal fun Modifier.glass(palette: GxzPalette, shape: Shape = CardShape, strong: Boolean = false): Modifier {
+    if (palette.liquidGlassEnabled) return liquidSurface(palette, shape, strong)
     // Android elevation leaves rectangular interior artifacts at partial alpha too.
     // Reserve it for the independent opaque surfaces, such as the bottom dock.
     if (!strong && palette.glass.alpha == 0f) return clip(shape).border(.7.dp, palette.glassEdge, shape)

@@ -54,6 +54,10 @@ private fun DrawScope.sampleCard(palette: GxzPalette, x: Float, y: Float, width:
     if (palette.glass.alpha != 0f) sampleRect(palette.glass, x, y, width, height, radius)
     drawRoundRect(palette.glassEdge, Offset(x, y), Size(width, height), CornerRadius(radius),
         style = Stroke(.8f))
+    if (palette.liquidGlassEnabled) {
+        drawRoundRect(liquidRim(palette.dark), Offset(x, y), Size(width, height), CornerRadius(radius),
+            style = Stroke(1f))
+    }
 }
 
 private fun DrawScope.drawFullAppearance(palette: GxzPalette) {
@@ -107,9 +111,11 @@ private fun DrawScope.drawFullAppearance(palette: GxzPalette) {
     sampleRect(palette.accent, 271f, 114f, 12f, 5f, 2.5f)
 
     // The existing white capsule and its selected dot, not a new navigation design.
-    sampleRect(palette.glassStrong, 106f, 149f, 108f, 22f, 11f)
+    sampleRect(palette.glassDock, 106f, 149f, 108f, 22f, 11f)
     drawRoundRect(palette.glassEdge, Offset(106f, 149f), Size(108f, 22f),
         CornerRadius(11f), style = Stroke(.6f))
+    if (palette.liquidGlassEnabled) sampleRect(Color.White.copy(alpha = if (palette.dark) .14f else .7f),
+        108f, 151f, 39f, 18f, 9f)
     sampleRect(palette.ink, 122f, 156f, 15f, 3f, 1.5f)
     sampleRect(palette.inkFaint.copy(alpha = .6f), 153f, 156f, 15f, 3f, 1.5f)
     sampleRect(palette.inkFaint.copy(alpha = .6f), 184f, 156f, 15f, 3f, 1.5f)

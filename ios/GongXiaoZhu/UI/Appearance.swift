@@ -12,7 +12,22 @@ struct AppearancePreferences: Codable, Equatable {
     var blur = 12.0
     var transparency = 4.0
     var photoColor: [Double] = [0.6, 0.8, 0.9]
-    var valid: Bool { ["system", "light", "dark"].contains(theme) && (0..<4).contains(accent) && (0..<6).contains(preset) && ["preset", "photo", "color"].contains(mode) && (0...24).contains(blur) && (0...100).contains(transparency) && photoColor.count == 3 && photoColor.allSatisfy { (0...1).contains($0) } }
+    // Optional stored fields let older appearance files decode without losing their photo or colours.
+    var liquidGlass: Bool?
+    var glassTransparency: Double?
+    var liquidGlassEnabled: Bool {
+        get { liquidGlass ?? false }
+        set { liquidGlass = newValue }
+    }
+    var activeTransparency: Double {
+        get { liquidGlassEnabled ? (glassTransparency ?? 58) : transparency }
+        set { if liquidGlassEnabled { glassTransparency = newValue } else { transparency = newValue } }
+    }
+    var valid: Bool {
+        ["system", "light", "dark"].contains(theme) && (0..<4).contains(accent) && (0..<6).contains(preset) &&
+        ["preset", "photo", "color"].contains(mode) && (0...24).contains(blur) && (0...100).contains(transparency) &&
+        (0...100).contains(glassTransparency ?? 58) && photoColor.count == 3 && photoColor.allSatisfy { (0...1).contains($0) }
+    }
 }
 @MainActor @Observable final class AppearanceStore {
     var preferences = AppearancePreferences() { didSet { if preferences.valid, let data = try? JSONEncoder().encode(preferences) { UserDefaults.standard.set(data, forKey: "appearance.preferences") } } }
@@ -29,7 +44,14 @@ struct AppearancePreferences: Codable, Equatable {
         if photo == nil && preferences.mode != "preset" { preferences.mode = "preset" }
     }
     var accent: Color {
-        let dark = preferences.theme == "dark"
+        if preferences.liquidGlassEnabled && preferences.theme == "system" {
+            let day = UIColor(Self.accents[preferences.accent])
+            let night = UIColor(accentColor(dark: true))
+            return Color(uiColor: UIColor { traits in traits.userInterfaceStyle == .dark ? night : day })
+        }
+        return accentColor(dark: preferences.theme == "dark")
+    }
+    private func accentColor(dark: Bool) -> Color {
         if dark { return [Color(hex: 0xFF6E52), Color(hex: 0x83B8FF), Color(hex: 0x72D0AB), Color(hex: 0xB8A2FF)][preferences.accent] }
         return Self.accents[preferences.accent]
     }
@@ -59,7 +81,12 @@ struct AppearancePreferences: Codable, Equatable {
             preferences.mode = "photo"
         } catch { self.error = "图片未能保存，原背景已保留" }
     }
-    func reset() { preferences = AppearancePreferences() }
+    func reset() {
+        var defaults = AppearancePreferences()
+        defaults.blur = preferences.blur
+        defaults.photoColor = preferences.photoColor
+        preferences = defaults
+    }
 }
 extension Color {
     init(hex: UInt32) { self.init(red: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255) }
@@ -73,33 +100,171 @@ private extension UIColor {
         return UIColor(red: a.0 * (1 - t) + b.0 * t, green: a.1 * (1 - t) + b.1 * t, blue: a.2 * (1 - t) + b.2 * t, alpha: a.3 * (1 - t) + b.3 * t)
     }
 }
+private struct GlassLight: View {
+    private static let night: [[UInt32]] = [
+        [0x20436C, 0x104151, 0x443254], [0x104B49, 0x174055, 0x414431],
+        [0x393166, 0x173D60, 0x522946], [0x542640, 0x3D2854, 0x572F2B],
+        [0x543524, 0x402641, 0x602B38], [0x2F3946, 0x232F38, 0x344253]
+    ]
+    let preferences: AppearancePreferences
+    let dark: Bool
+    private var colors: [Color] {
+        let base = Color(hex: dark ? 0x101523 : 0xF1F6FC)
+        if preferences.mode == "color" {
+            let rgb = preferences.photoColor
+            let color = Color(red: rgb[0], green: rgb[1], blue: rgb[2])
+            return Array(repeating: base.mixed(with: color, fraction: dark ? 0.23 : 0.34), count: 3)
+        }
+        if dark { return Self.night[preferences.preset].map { Color(hex: $0) } }
+        let bloom: [UInt32] = [0xFFD9C4, 0xFFF0B8, 0xFFCFE0, 0xFFDDB5, 0xFFC7CF, 0xCFE0F5]
+        let swatch = AppearanceStore.swatches[preferences.preset]
+        return [swatch[0], swatch[1], Color(hex: bloom[preferences.preset])].map {
+            base.mixed(with: $0, fraction: 0.93)
+        }
+    }
+    var body: some View {
+        let light = colors
+        Canvas { context, size in
+            let w = size.width, h = size.height, span = max(w, h * 0.62)
+            let bounds = Path(CGRect(origin: .zero, size: size))
+            context.fill(bounds, with: .color(dark ? Color(hex: 0x090F1D) : Color(hex: 0xF5F6F8)))
+            func pool(_ color: Color, _ x: CGFloat, _ y: CGFloat, _ radius: CGFloat) {
+                context.fill(bounds, with: .radialGradient(Gradient(colors: [color, color.opacity(0)]),
+                    center: CGPoint(x: w*x, y: h*y), startRadius: 0, endRadius: span*radius))
+            }
+            pool(light[0], 0.04, 0.16, 0.78)
+            pool(light[2], 0.98, 0.42, 0.66)
+            pool(light[1], 0.15, 0.83, 0.69)
+            pool(light[0], 1, 1.04, 0.68)
+            var curve = Path()
+            curve.move(to: CGPoint(x: -w*0.1, y: h*0.56))
+            curve.addCurve(to: CGPoint(x: w*1.1, y: h*0.05), control1: CGPoint(x: w*0.25, y: h*0.38), control2: CGPoint(x: w*0.72, y: h*0.54))
+            curve.addLine(to: CGPoint(x: w*1.1, y: h*0.92))
+            curve.addCurve(to: CGPoint(x: -w*0.1, y: h*0.76), control1: CGPoint(x: w*0.72, y: h*0.64), control2: CGPoint(x: w*0.34, y: h*0.95))
+            context.fill(curve, with: .linearGradient(Gradient(colors: [.clear, .white.opacity(dark ? 0.062 : 0.35), .clear]),
+                startPoint: CGPoint(x: 0, y: h*0.22), endPoint: CGPoint(x: w, y: h*0.83)))
+        }
+    }
+}
+
 struct AppBackground: View {
     @Environment(AppState.self) var app
     @Environment(\.colorScheme) var scheme
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     var body: some View {
+        let preferences = app.appearance.preferences
         GeometryReader { geometry in
             ZStack {
                 Color(scheme == .dark ? .black : .white)
-                if app.appearance.preferences.mode == "photo", let photo = app.appearance.photo {
-                    Image(uiImage: photo).resizable().scaledToFill().frame(width: geometry.size.width, height: geometry.size.height).blur(radius: app.appearance.preferences.blur).clipped()
-                } else { LinearGradient(colors: app.appearance.colors, startPoint: .topLeading, endPoint: .bottomTrailing) }
-                if scheme == .dark { Color.black.opacity(0.68) } else { Color.white.opacity(0.35) }
-            }
+                if preferences.mode == "photo", let photo = app.appearance.photo {
+                    Image(uiImage: photo).resizable().scaledToFill().frame(width: geometry.size.width, height: geometry.size.height).blur(radius: preferences.blur).clipped()
+                    if scheme == .dark { Color.black.opacity(preferences.liquidGlassEnabled ? 0.74 : 0.68) }
+                    else { Color.white.opacity(preferences.liquidGlassEnabled ? 0.68 : 0.35) }
+                } else if preferences.liquidGlassEnabled {
+                    GlassLight(preferences: preferences, dark: scheme == .dark)
+                        .id(preferences.preset)
+                        .transition(.opacity)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.5), value: preferences.preset)
+                } else {
+                    LinearGradient(colors: app.appearance.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    if scheme == .dark { Color.black.opacity(0.68) } else { Color.white.opacity(0.35) }
+                }
+            }.animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: preferences.liquidGlassEnabled)
         }.ignoresSafeArea()
     }
 }
+
+struct GlassSurface<S: InsettableShape>: View {
+    @Environment(AppState.self) private var app
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    let shape: S
+    var dock = false
+    private var dark: Bool { scheme == .dark }
+    private var rim: LinearGradient {
+        LinearGradient(colors: [.white.opacity(dark ? 0.52 : 1), .white.opacity(dark ? 0.10 : 0.54),
+            Color(hex: 0x7293B1).opacity(0.24), .white.opacity(dark ? 0.32 : 0.94)],
+            startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+    @ViewBuilder private var material: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            Color.clear.glassEffect(.clear, in: shape)
+        } else { shape.fill(.ultraThinMaterial) }
+        #else
+        shape.fill(.ultraThinMaterial)
+        #endif
+    }
+    var body: some View {
+        let preferences = app.appearance.preferences
+        let tint = dark ? Color(hex: 0x20232B) : Color.white
+        let opacity = dock ? 0.48 : 1 - preferences.activeTransparency / 100
+        let alpha = reduceTransparency ? 1 : (contrast == .increased ? max(0.8, opacity) : opacity)
+        ZStack {
+            if preferences.liquidGlassEnabled {
+                if alpha > 0 {
+                    if alpha < 1 { material }
+                    shape.fill(tint.opacity(alpha))
+                        .shadow(color: .black.opacity((dark ? 0.22 : 0.12) * min(1, alpha * 4)),
+                                radius: dock ? 10 : 6, y: dock ? 4 : 2)
+                    shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.075 : 0.28), .clear,
+                        .white.opacity(dark ? 0.038 : 0.14)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .opacity(min(1, alpha * 4))
+                }
+                shape.strokeBorder(rim, lineWidth: dock ? 1 : 0.8)
+            } else if dock {
+                shape.fill(.white)
+                shape.strokeBorder(.black.opacity(0.06), lineWidth: 0.5)
+            } else {
+                shape.fill(tint.opacity(opacity))
+                shape.strokeBorder(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08), lineWidth: 0.6)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: preferences.liquidGlassEnabled)
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+private struct GlassPress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .overlay {
+                RadialGradient(colors: [.white.opacity(scheme == .dark ? 0.12 : 0.34), .clear],
+                               center: .center, startRadius: 0, endRadius: 100)
+                    .clipShape(RoundedRectangle(cornerRadius: 22))
+                    .opacity(configuration.isPressed ? 1 : 0)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.974 : 1)
+            .animation(reduceMotion ? nil : configuration.isPressed ? .easeOut(duration: 0.075) :
+                .spring(duration: 0.32, bounce: 0.17), value: configuration.isPressed)
+    }
+}
+
+extension View {
+    @ViewBuilder func glassPress(_ enabled: Bool, dock: Bool = false) -> some View {
+        if enabled { buttonStyle(GlassPress()) }
+        else if dock { buttonStyle(.automatic) }
+        else { buttonStyle(.plain) }
+    }
+}
+
 struct AppCard<Content: View>: View {
     @Environment(AppState.self) var app
-    @Environment(\.colorScheme) var scheme
     @ViewBuilder var content: Content
     var body: some View {
         content.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background((scheme == .dark ? Color(hex: 0x20232B) : .white).opacity(1 - app.appearance.preferences.transparency / 100), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08), lineWidth: 0.6))
+            .background { GlassSurface(shape: RoundedRectangle(cornerRadius: app.appearance.preferences.liquidGlassEnabled ? 22 : 14)) }
     }
 }
 struct AppearancePage: View {
     @Environment(AppState.self) var app
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var scheme
     @State private var photoItem: PhotosPickerItem?
     @State private var photoPicker = false
     var body: some View {
@@ -114,6 +279,22 @@ struct AppearancePage: View {
                     }
                 }
                 AppCard {
+                    Toggle(isOn: $appearance.preferences.liquidGlassEnabled) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("液态玻璃").font(.headline)
+                                Text("卡片与底栏透出背景色").font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "sparkles").font(.title3).foregroundStyle(appearance.accent)
+                                .frame(width: 38, height: 38)
+                                .background(appearance.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                        }
+                    }
+                    .tint(appearance.accent)
+                    .accessibilityIdentifier("liquid_glass_toggle")
+                }
+                AppCard {
                     VStack(alignment: .leading, spacing: 16) {
                         Text("主题").font(.headline)
                         Picker("主题", selection: $appearance.preferences.theme) { Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark") }.pickerStyle(.segmented)
@@ -125,7 +306,24 @@ struct AppearancePage: View {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("颜色背景").font(.headline)
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3)) {
-                            ForEach(0..<6) { index in Button { appearance.preferences.preset = index; appearance.preferences.mode = "preset" } label: { Text(AppearanceStore.titles[index]).font(.subheadline).frame(maxWidth: .infinity).padding(.vertical, 20).background(LinearGradient(colors: AppearanceStore.gradients[index] + [AppearanceStore.swatches[index][2]], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(.primary).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(appearance.preferences.mode == "preset" && appearance.preferences.preset == index ? appearance.accent : .clear, lineWidth: 2)) } }
+                            ForEach(0..<6) { index in
+                                let current = appearance.preferences
+                                let selected = current.mode == "preset" && current.preset == index
+                                Button { appearance.preferences.preset = index; appearance.preferences.mode = "preset" } label: {
+                                    Text(AppearanceStore.titles[index]).font(.subheadline).frame(maxWidth: .infinity).padding(.vertical, 20)
+                                        .background {
+                                            if current.liquidGlassEnabled {
+                                                GlassLight(preferences: AppearancePreferences(preset: index), dark: scheme == .dark)
+                                            } else {
+                                                LinearGradient(colors: AppearanceStore.gradients[index] + [AppearanceStore.swatches[index][2]],
+                                                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                                            }
+                                        }
+                                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                                        .foregroundStyle(current.liquidGlassEnabled && scheme == .dark ? .white : Color(hex: 0x1B1D22))
+                                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? appearance.accent : .clear, lineWidth: 2))
+                                }
+                            }
                         }
                         Button { photoPicker = true } label: { Label("选择图片", systemImage: "photo") }.buttonStyle(.bordered)
                         if appearance.photo != nil {
@@ -137,12 +335,20 @@ struct AppearancePage: View {
                 }
                 AppCard {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("卡片通透度 \(Int(appearance.preferences.transparency))%").font(.headline)
-                        Slider(value: $appearance.preferences.transparency, in: 0...100, step: 2)
-                        HStack { ForEach([4, 20, 100], id: \.self) { value in Button([4: "默认 4%", 20: "轻透 20%", 100: "全透 100%"][value]!) { appearance.preferences.transparency = Double(value) }.buttonStyle(.bordered) } }
+                        Text("卡片通透度 \(Int(appearance.preferences.activeTransparency))%").font(.headline)
+                        Slider(value: $appearance.preferences.activeTransparency, in: 0...100, step: 2)
+                        let options = appearance.preferences.liquidGlassEnabled ? [20, 58, 100] : [4, 20, 100]
+                        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                        layout {
+                            ForEach(options, id: \.self) { value in
+                                let title = value == 100 ? "全透" : (value == 20 ? "轻透" : "默认")
+                                Button("\(title) \(value)%") { appearance.preferences.activeTransparency = Double(value) }
+                                    .buttonStyle(.bordered)
+                            }
+                        }
                     }
                 }
-                AppCard { VStack(alignment: .leading, spacing: 12) { Text("推荐搭配").font(.headline); Button("薄荷 · 松绿 · 轻透") { appearance.preferences.preset = 1; appearance.preferences.accent = 2; appearance.preferences.mode = "preset"; appearance.preferences.transparency = 20 }; Button("恢复默认外观") { appearance.reset() } } }
+                AppCard { VStack(alignment: .leading, spacing: 12) { Text("推荐搭配").font(.headline); Button("薄荷 · 松绿 · 轻透") { appearance.preferences.preset = 1; appearance.preferences.accent = 2; appearance.preferences.mode = "preset"; appearance.preferences.activeTransparency = 20 }; Button("恢复默认外观") { appearance.reset() } } }
             }.padding(20).frame(maxWidth: 760)
         }.navigationTitle("个性化")
             .photosPicker(isPresented: $photoPicker, selection: $photoItem, matching: .images)

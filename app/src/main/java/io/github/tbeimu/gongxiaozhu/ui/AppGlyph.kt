@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 
 internal enum class AppGlyph {
     CALENDAR, PERSON, WIFI, IMAGE, DOWNLOAD, INFO, BACK, CHEVRON, WEEKS,
-    REFRESH, TRAFFIC, GAUGE, SHIELD, COIN, DEVICE, CHECK, EXTERNAL, PLUS, WALLET, GRID, BUS, EXAM, GRADES, LOCATION, SWAP
+    REFRESH, TRAFFIC, GAUGE, SHIELD, COIN, DEVICE, CHECK, EXTERNAL, PLUS, WALLET, GRID, BUS, EXAM, GRADES, LOCATION, SWAP, SPARKLES
 }
 
 /** One 24-unit pen for every icon: round caps, round joins, the same weight. */
@@ -109,6 +109,16 @@ internal fun LineGlyph(glyph: AppGlyph, modifier: Modifier = Modifier, tint: Col
                 AppGlyph.EXTERNAL -> { poly(9f, 7f, 17f, 7f, 17f, 15f); poly(17f, 7f, 7f, 17f) }
                 AppGlyph.PLUS -> { poly(12f, 5f, 12f, 19f); poly(5f, 12f, 19f, 12f) }
                 AppGlyph.GRID -> { box(4f, 4f, 7f, 7f, 2f); box(13f, 4f, 7f, 7f, 2f); box(4f, 13f, 7f, 7f, 2f); box(13f, 13f, 7f, 7f, 2f) }
+                AppGlyph.SPARKLES -> {
+                    path { u ->
+                        moveTo(10f * u, 3f * u)
+                        cubicTo(11.5f * u, 10f * u, 12f * u, 11f * u, 18f * u, 12.5f * u)
+                        cubicTo(12f * u, 14f * u, 11.5f * u, 15f * u, 10f * u, 22f * u)
+                        cubicTo(8.5f * u, 15f * u, 8f * u, 14f * u, 2f * u, 12.5f * u)
+                        cubicTo(8f * u, 11f * u, 8.5f * u, 10f * u, 10f * u, 3f * u)
+                    }
+                    poly(18.5f, 2f, 18.5f, 8f); poly(15.5f, 5f, 21.5f, 5f)
+                }
             }
         }
     }

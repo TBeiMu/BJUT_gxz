@@ -14,6 +14,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +35,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.tbeimu.gongxiaozhu.ui.*
+import io.github.tbeimu.gongxiaozhu.schedule.*
 import java.io.File
 import kotlin.math.abs
 import org.junit.Assert.*
@@ -335,6 +339,179 @@ class WallpaperTest {
         compose.waitUntil(5000) { !state.busy }
         assertEquals(WallpaperPreferences(), store.loadPreferences())
         preview("appearance-refined-double-font-footer")
+    }
+
+    @Test fun liquidGlassSwitchPersistsAndRestoresAcrossActivityRecreation() {
+        show()
+        val toggle = compose.onNodeWithTag("liquid_glass_toggle")
+        toggle.performScrollTo().assertIsDisplayed()
+        toggle.assertIsOff()
+        toggle.performClick()
+        compose.waitUntil(5000) { !state.busy && store.loadPreferences().liquidGlassEnabled }
+        toggle.assertIsOn()
+        assertEquals(42, state.preferences.activeOpacity)
+        preview("liquid-glass-enabled")
+        compose.onNodeWithTag("card_transparency_20").performScrollTo().performClick()
+        compose.waitUntil(5000) { !state.busy && store.loadPreferences().activeOpacity == 80 }
+
+        val previousState = state
+        compose.activityRule.scenario.recreate()
+        compose.waitUntil(5000) { state !== previousState && !state.busy }
+        assertTrue(state.preferences.liquidGlassEnabled)
+        assertEquals(80, state.preferences.activeOpacity)
+        toggle.performScrollTo().assertIsDisplayed()
+        toggle.performClick()
+        compose.waitUntil(5000) { !state.busy && !store.loadPreferences().liquidGlassEnabled }
+        assertFalse(state.preferences.liquidGlassEnabled)
+        assertEquals(96, state.preferences.activeOpacity)
+        toggle.performClick()
+        compose.waitUntil(5000) { !state.busy && state.preferences.activeOpacity == 80 }
+        compose.onNodeWithTag("wallpaper_restore").performScrollTo().performClick()
+        compose.waitUntil(5000) { !state.busy && store.loadPreferences() == WallpaperPreferences() }
+    }
+
+    @Test fun glassControlsSurviveScrollingAtDoubleFontScaleAndFailedSave() {
+        store.save(WallpaperPreferences(liquidGlassEnabled = true, cardOpacityPercent = 76))
+        show(2f)
+        val toggle = compose.onNodeWithTag("liquid_glass_toggle")
+        toggle.performScrollTo().assertIsOn().performTouchInput { swipeUp() }
+        compose.onNodeWithTag("appearance_combo_NIGHT").performScrollTo().performClick()
+        compose.waitUntil(5000) { !state.busy && state.preferences.themeMode == AppThemeMode.DARK }
+        compose.onNodeWithTag("card_transparency_58").performScrollTo().assertIsDisplayed().performClick()
+        compose.waitUntil(5000) { !state.busy && state.preferences.activeOpacity == 42 }
+        val saved = store.loadPreferences()
+        assertTrue(saved.liquidGlassEnabled)
+        assertEquals(76, saved.cardOpacityPercent)
+        assertTrue(blockedWrite.mkdir()); File(blockedWrite, "blocked").writeText("fictional failure")
+        toggle.performScrollTo().performClick()
+        compose.waitUntil(5000) { !state.busy && state.message != null }
+        toggle.assertIsOn()
+        assertEquals(saved, store.loadPreferences())
+        assertEquals(saved, state.preferences)
+    }
+
+    @Test fun glassDockAndHomeKeepNavigationAcrossThemes() {
+        val now = java.time.LocalDateTime.of(2026, 12, 14, 10, 0)
+        val identity = ScheduleIdentity("fictional-glass")
+        val dates = (0L..6L).map { now.toLocalDate().plusDays(it).toString() }
+        val courses = listOf("工程数学", "交互设计", "数据结构", "流体力学", "大学英语", "工程制图").mapIndexed { i, name ->
+            val first = i % 3 * 2 + 1
+            ScheduleCourse("demo-$i", name, dates[i % 5], listOf(first, first + 1), "教学楼 ${201 + i}")
+        }
+        val schedule = ScheduleUiState(loading = false, data = ScheduleData(identity = identity,
+            complete = SemesterSchedule(identity, ScheduleTerm("2026-2027", "1", 1, 1),
+                listOf(ScheduleWeek(1, dates, courses)), 1)))
+        val local = WallpaperState().apply { preferences = WallpaperPreferences(liquidGlassEnabled = true, themeMode = AppThemeMode.LIGHT) }
+        val tab = mutableStateOf(Tab.MY)
+        var destination: MyDestination? = null
+        compose.runOnUiThread { WallpaperTestActivity.scene = {
+            GongXiaoZhuTheme(local.preferences) {
+                AppShell(tab.value, { tab.value = it }, local, remember { SnackbarHostState() }) { insets ->
+                    when (tab.value) {
+                        Tab.MY -> MyHomeScreen(AppUiState(loading = false), Modifier.padding(insets),
+                            nowProvider = { now }, onOpen = { destination = it })
+                        Tab.BILLING -> BillingScreen(AppUiState(loading = false), Modifier.padding(insets), {}, {}, {})
+                        Tab.SCHEDULE -> ScheduleHome(schedule, Modifier.padding(insets), {}, {}, {}, {},
+                            todayProvider = { now.toLocalDate() }, nowProvider = { now.toLocalTime() })
+                    }
+                }
+            }
+        } }
+        compose.onNodeWithTag("my_EXAMS").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(MyDestination.EXAMS, destination) }
+        preview("glass-home-light")
+        compose.onNodeWithText("资费").performTouchInput { click() }.assertIsSelected()
+        compose.onNodeWithTag("metric_可用流量").assertIsDisplayed()
+        preview("glass-billing")
+        compose.onNodeWithText("课表").performClick().assertIsSelected()
+        compose.onNodeWithTag("schedule_mode").performClick()
+        compose.onNodeWithText("今日").assertIsDisplayed()
+        preview("glass-week")
+        compose.onNodeWithTag("schedule_mode").performClick()
+        compose.onNodeWithText("我的").performClick().assertIsSelected()
+        compose.runOnIdle { local.preferences = local.preferences.copy(themeMode = AppThemeMode.DARK, preset = WallpaperPreset.LAVENDER) }
+        compose.onNodeWithTag("my_APPEARANCE").performScrollTo().performTouchInput { click() }
+        compose.runOnIdle { assertEquals(MyDestination.APPEARANCE, destination) }
+        preview("glass-home-dark")
+        if (InstrumentationRegistry.getArguments().getString("gxzSavePreview") == "true") captureGlassMotion()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithText("课表").performClick()
+            compose.mainClock.advanceTimeBy(112)
+            compose.onNodeWithText("资费").performClick()
+            compose.mainClock.advanceTimeBy(64)
+            compose.onNodeWithText("我的").performClick()
+            compose.mainClock.advanceTimeBy(900)
+            compose.onNodeWithText("我的").assertIsSelected()
+            compose.onNodeWithTag("my_EXAMS").assertIsDisplayed()
+        } finally { compose.mainClock.autoAdvance = true }
+    }
+
+    private fun captureGlassMotion() {
+        val dock = compose.onNodeWithTag("app_dock")
+        val row = compose.onNodeWithTag("my_APPEARANCE")
+        fun frames(node: SemanticsNodeInteraction, prefix: String, count: Int) {
+            repeat(count) { index ->
+                compose.mainClock.advanceTimeBy(16)
+                val image = node.captureToImage().asAndroidBitmap()
+                File(context.getExternalFilesDir(null), "$prefix-$index.png").outputStream().use {
+                    image.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        try {
+            row.performTouchInput { down(center) }
+            frames(row, "press", 17)
+            row.performTouchInput { up() }
+            frames(row, "release", 25)
+            for (tab in Tab.entries) {
+                compose.onNodeWithText(tab.title).performTouchInput { click() }
+                frames(dock, "tab-${tab.ordinal}", 36)
+            }
+        } finally { compose.mainClock.autoAdvance = true }
+    }
+
+    @Test fun glassBlursOnlyThePhotoInsideTheCardAndHonoursTransparencyLimits() {
+        val stripes = Bitmap.createBitmap(240, 360, Bitmap.Config.ARGB_8888).apply {
+            for (x in 0 until width) for (y in 0 until height) setPixel(x, y,
+                if (x % 8 < 4) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+        }
+        val local = WallpaperState().apply {
+            image = stripes.asImageBitmap()
+            preferences = WallpaperPreferences(mode = WallpaperMode.PHOTO, photoName = "wallpaper.jpg", photoBlurDp = 0,
+                themeMode = AppThemeMode.LIGHT, liquidGlassEnabled = true)
+        }
+        compose.runOnUiThread { WallpaperTestActivity.scene = {
+            GongXiaoZhuTheme(local.preferences) {
+                Box(Modifier.size(240.dp, 360.dp).testTag("lens")) {
+                    AppBackdrop(local) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(200.dp, 180.dp).glass(gxz), contentAlignment = Alignment.Center) {
+                                Text("保持清晰", Modifier.background(Color.White).testTag("ink"), color = Color.Black)
+                            }
+                        }
+                    }
+                }
+            }
+        } }
+        val frame = compose.onNodeWithTag("lens")
+        val foreground = compose.onNodeWithTag("ink").captureToImage().asAndroidBitmap()
+        fun variation(row: Float): Float {
+            val bitmap = frame.captureToImage().asAndroidBitmap()
+            val y = (bitmap.height * row).toInt()
+            val range = bitmap.width / 5 until bitmap.width * 4 / 5
+            return range.sumOf { x -> abs(android.graphics.Color.red(bitmap.getPixel(x, y)) -
+                android.graphics.Color.red(bitmap.getPixel(x - 1, y))) }.toFloat() / range.count()
+        }
+        val outside = variation(.1f)
+        assertTrue(outside > 1f)
+        assertTrue(variation(.35f) < outside * .15f)
+        compose.runOnIdle { local.preferences = local.preferences.withOpacity(0) }
+        assertEquals(outside, variation(.35f), 1f)
+        compose.runOnIdle { local.preferences = local.preferences.withOpacity(100) }
+        assertEquals(0f, variation(.35f), .1f)
+        assertTrue(foreground.sameAs(compose.onNodeWithTag("ink").captureToImage().asAndroidBitmap()))
     }
 
     @Test fun landscapeAtDoubleFontScaleKeepsPreviewCompactAndChoicesOperable() {
