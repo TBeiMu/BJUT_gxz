@@ -209,27 +209,29 @@ struct WeekGrid: View {
     private let names = ["一", "二", "三", "四", "五", "六", "日"]
     var body: some View {
         GeometryReader { geometry in
-            let width = max(geometry.size.width - 16, typeSize.isAccessibilitySize ? 650 : 0)
-            let column = (width - 42) / 7
+            let inset: CGFloat = 2
+            let rail: CGFloat = typeSize.isAccessibilitySize ? 42 : 36
+            let width = max(geometry.size.width - 2 * inset, typeSize.isAccessibilitySize ? 650 : 0)
+            let column = (width - rail) / 7
             let rows = max(12, week.courses.flatMap(\.lessons).max() ?? 12)
             ScrollView([.vertical, typeSize.isAccessibilitySize ? .horizontal : .vertical]) {
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
-                        Text("\(String(week.dates[0].dropFirst(5).prefix(2)))月").font(.caption2).frame(width: 42)
+                        Text("\(String(week.dates[0].dropFirst(5).prefix(2)))月").font(.caption2).lineLimit(1).minimumScaleFactor(0.7).frame(width: rail)
                         ForEach(0..<7) { index in VStack(spacing: 5) { Text(names[index]).font(.subheadline.weight(.medium)); Text(String(week.dates[index].suffix(2))).font(.caption2.monospacedDigit()) }.foregroundStyle(week.dates[index] == ShanghaiClock.day() ? app.appearance.accent : .primary).frame(width: column).padding(.vertical, 10) }
                     }
                     ZStack(alignment: .topLeading) {
                         HStack(alignment: .top, spacing: 0) {
-                            VStack(spacing: 0) { ForEach(1...rows, id: \.self) { lesson in VStack(spacing: 3) { Text(LessonTimes.start(lesson) ?? "").font(.system(size: 8)); Text("\(lesson)").font(.caption.weight(.semibold)); Text(LessonTimes.end(lesson) ?? "").font(.system(size: 8)) }.foregroundStyle(.secondary).frame(width: 42, height: rowHeight) } }
+                            VStack(spacing: 0) { ForEach(1...rows, id: \.self) { lesson in VStack(spacing: 3) { Text(LessonTimes.start(lesson) ?? "").font(.system(size: 8)); Text("\(lesson)").font(.caption.weight(.semibold)); Text(LessonTimes.end(lesson) ?? "").font(.system(size: 8)) }.foregroundStyle(.secondary).frame(width: rail, height: rowHeight) } }
                             ForEach(0..<7) { _ in Rectangle().fill(.primary.opacity(0.025)).frame(width: column - 1).overlay(alignment: .trailing) { Rectangle().fill(.primary.opacity(0.04)).frame(width: 0.5) }.padding(.trailing, 1) }
                         }.frame(height: CGFloat(rows) * rowHeight)
                         ForEach(courseBlocks(week)) { block in
                             Button { select(block.courses) } label: {
                                 VStack(spacing: 4) { Text(block.courses[0].name).font(.system(size: 12, weight: .medium)).multilineTextAlignment(.center); if !block.courses[0].location.isEmpty { Text(block.courses[0].location).font(.system(size: 10)).multilineTextAlignment(.center) }; if block.courses.count > 1 { Text("共 \(block.courses.count) 门").font(.system(size: 9)) } }.padding(4).frame(width: max(1, column - 4), height: max(1, CGFloat(block.last - block.first + 1) * rowHeight - 4)).foregroundStyle(Color(hex: 0x26364A)).background(courseColor(block.courses[0]), in: RoundedRectangle(cornerRadius: 8)).clipped()
-                            }.buttonStyle(.plain).offset(x: 42 + CGFloat(block.day) * column + 2, y: CGFloat(block.first - 1) * rowHeight + 2)
+                            }.buttonStyle(.plain).offset(x: rail + CGFloat(block.day) * column + 2, y: CGFloat(block.first - 1) * rowHeight + 2)
                         }
                     }
-                }.frame(width: width).padding(.horizontal, 8)
+                }.frame(width: width).padding(.horizontal, inset)
             }
         }
     }

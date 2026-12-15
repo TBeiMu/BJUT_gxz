@@ -68,11 +68,11 @@ private fun GlassPreview(wallpaper: WallpaperState, palette: GxzPalette, modifie
             Column(Modifier.align(Alignment.Center).size(u * 288, u * 148),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
                 Row(Modifier.fillMaxWidth().height(u * 108), horizontalArrangement = Arrangement.spacedBy(u * 12)) {
-                    Canvas(Modifier.weight(1.3f).fillMaxHeight().glass(palette, RoundedCornerShape(u * 16))) {
-                        val cell = size.width / 9f
+                    Canvas(Modifier.weight(1.3f).fillMaxHeight()) {
+                        val cell = size.width / 8f
                         val line = size.height / 6f
                         repeat(7) { day ->
-                            val x = (day + 1.5f) * cell
+                            val x = (day + 1f) * cell
                             drawCircle(if (day == 2) palette.accent else palette.inkSoft.copy(alpha = .5f),
                                 cell * (if (day == 2) .23f else .12f), Offset(x, line))
                             repeat(3) { row ->

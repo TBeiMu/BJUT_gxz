@@ -308,7 +308,6 @@ private struct GlassPreview: View {
             VStack(spacing: 10 * u) {
                 HStack(spacing: 12 * u) {
                     timetable.frame(width: 156 * u, height: 108 * u)
-                        .background { GlassSurface(shape: RoundedRectangle(cornerRadius: 16 * u)) }
                     VStack(spacing: 10 * u) {
                         tile("checklist", line: 37, unit: u)
                         tile("chart.bar", line: 50, unit: u)
@@ -343,9 +342,9 @@ private struct GlassPreview: View {
         let mark = accent
         let tones: [UInt32] = [0xD8E6F5, 0xE4DCF4, 0xD8EDE1, 0xF5DED8, 0xF2E8CC, 0xD7EBED]
         return Canvas { context, size in
-            let cell = size.width / 9, line = size.height / 6
+            let cell = size.width / 8, line = size.height / 6
             for day in 0..<7 {
-                let x = (CGFloat(day) + 1.5) * cell
+                let x = (CGFloat(day) + 1) * cell
                 let r = cell * (day == 2 ? 0.23 : 0.12)
                 context.fill(Path(ellipseIn: CGRect(x: x - r, y: line - r, width: r * 2, height: r * 2)),
                              with: .color(day == 2 ? mark : ink.opacity(0.36)))

@@ -475,9 +475,14 @@ class WallpaperTest {
         val before = sample.captureToImage().toPixelMap()
         compose.runOnIdle { scroll.dispatchRawDelta(before.height / 2f) }
         val after = sample.captureToImage().toPixelMap()
-        // Blank strip just below the timetable cells, inside the glass.
-        val y = (before.height * .65f).toInt()
-        val band = before.width / 8 until before.width * 45 / 100
+        // The uncovered space below the timetable should retain the original stripes.
+        val gridY = (before.height * .65f).toInt()
+        val gridBand = before.width / 8 until before.width * 45 / 100
+        val blues = gridBand.map { x -> after[x, gridY].blue }
+        assertTrue(blues.max() - blues.min() > .23f)
+        // The grade tile still blurs the same photo as the preview scrolls.
+        val y = (before.height * .635f).toInt()
+        val band = before.width * 72 / 100 until before.width * 89 / 100
         for (x in band step 9) {
             assertTrue("Lower half of the preview should be blue", after[x, y].blue > after[x, y].red + .05f)
             assertEquals(before[x, y].blue, after[x, y].blue, .016f)

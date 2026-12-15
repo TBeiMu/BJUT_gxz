@@ -79,7 +79,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.math.sin
 
 // Narrow enough that a 360 dp phone still fits three characters per course line.
-private val LessonColumnWidth = 38.dp
+private val LessonColumnWidth = 36.dp
 private val SheetShape = RoundedCornerShape(20.dp)
 private val Weekdays = listOf("一", "二", "三", "四", "五", "六", "日")
 
@@ -167,7 +167,7 @@ internal fun ScheduleScreen(state: ScheduleUiState, modifier: Modifier, onImport
             schedule == null -> ScheduleEmpty(if (state.data.pending == null) "把这一学期放进口袋" else "整学期尚未导入完成",
                 "导入学校课表，或添加自己的课程。", "添加课表",
                 { addMenu = true }, modifier = Modifier.weight(1f), enabled = !state.busy && !state.loading, footer = emptyFooter)
-            else -> Box(Modifier.weight(1f).fillMaxWidth().padding(start = 14.dp, top = 4.dp, bottom = 10.dp).clipToBounds()
+            else -> Box(Modifier.weight(1f).fillMaxWidth().padding(start = 2.dp, top = 4.dp, bottom = 10.dp).clipToBounds()
                 .testTag("schedule_week_area")) {
                 val gridBackdrop = rememberScheduleBackdrop()
                 Row(Modifier.fillMaxSize().recordScheduleBackdrop(gridBackdrop)) {
@@ -430,9 +430,7 @@ private fun WeekGrid(schedule: DisplaySchedule, pager: WeekPagerState, count: In
         enabled = interactive, interactionSource = pager.interactions, startDragImmediately = pager.settling,
         onDragStarted = { pager.beginGesture() }, onDragStopped = { pager.endGesture(it) })
 
-    // One sheet of frosted paper carries the dates, the lesson rail and the courses.
-    Column(Modifier.fillMaxSize().glass(palette, SheetShape).padding(horizontal = 2.dp).padding(bottom = 3.dp)
-        .testTag("schedule_pager")) {
+    Column(Modifier.fillMaxSize().testTag("schedule_pager")) {
         ScheduleDates(schedule, pager, today, intro && !pager.moving)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().onSizeChanged { pager.resize(it.height.toFloat(), velocityThreshold) }.testTag("week_grid_${week.number}")) {
             // Labels share fixed geometry across all weeks, including unexpected later lessons.
@@ -476,7 +474,9 @@ private fun NowTag(row: Float?, now: LocalTime, cell: Dp) {
     val last = remember { floatArrayOf(row ?: 0f) }
     if (row != null) last[0] = row
     val shown by animateFloatAsState(if (row != null) 1f else 0f, tween(Motion.MEDIUM), label = "此刻标签")
-    val style = TextStyle(fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = palette.onAccent,
+    // Keep the time badge inside the fixed lesson column at large font sizes.
+    val clockSize = with(LocalDensity.current) { 9.5.sp.toDp().coerceAtMost(10.dp).toSp() }
+    val style = TextStyle(fontSize = clockSize, fontWeight = FontWeight.Bold, color = palette.onAccent,
         fontFeatureSettings = "tnum", letterSpacing = 0.sp)
     Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = shown }) {
         if (shown <= 0f) return@Canvas
@@ -506,13 +506,13 @@ private fun LessonLabel(lesson: Int, height: Dp) {
                 fontSize = (11.5f * fit).sp, lineHeight = (12 * fit).sp, fontWeight = FontWeight.Medium, maxLines = 1)
         } else {
             Text("${time.start}", Modifier.fillMaxWidth().testTag("lesson_start_$lesson"),
-                color = palette.inkFaint.copy(alpha = .7f),
+                color = palette.inkSoft,
                 fontSize = (8.5f * fit).sp, lineHeight = (10 * fit).sp, textAlign = TextAlign.Center,
                 maxLines = 1, softWrap = false)
             Text("$lesson", Modifier.testTag("lesson_$lesson"), color = palette.inkSoft.copy(alpha = .85f),
                 fontSize = (11.5f * fit).sp, lineHeight = (12 * fit).sp, fontWeight = FontWeight.Medium, maxLines = 1)
             Text("${time.end}", Modifier.fillMaxWidth().testTag("lesson_end_$lesson"),
-                color = palette.inkFaint.copy(alpha = .7f),
+                color = palette.inkSoft,
                 fontSize = (8.5f * fit).sp, lineHeight = (10 * fit).sp, textAlign = TextAlign.Center,
                 maxLines = 1, softWrap = false)
         }
@@ -614,38 +614,45 @@ private fun CourseCards(week: ScheduleWeek, count: Int, cell: Dp, today: LocalDa
 private fun ScheduleDates(schedule: DisplaySchedule, pager: WeekPagerState, today: LocalDate, intro: Boolean) {
     val week = schedule.weeks[pager.week - 1]
     val palette = gxz
-    Column(Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
-        Row(Modifier.fillMaxWidth()) {
-            Box(Modifier.width(LessonColumnWidth))
-            repeat(7) { day ->
-                val isToday = week.dates[day] == today.toString()
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    Text("周${Weekdays[day]}", fontSize = 11.sp,
-                        modifier = Modifier.padding(top = 9.dp).testTag("weekday_$day"),
-                        lineHeight = 14.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                        color = if (isToday) palette.accent else palette.inkFaint,
-                        fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Medium)
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
+        val dayWidth = (maxWidth - LessonColumnWidth) / 7
+        val density = LocalDensity.current
+        val weekdaySize = with(density) { minOf(11.sp.toDp(), (dayWidth - 5.dp) / 2).coerceAtLeast(7.dp).toSp() }
+        val monthSize = with(density) { minOf(10.sp.toDp(), (LessonColumnWidth - 4.dp) / 2.3f).toSp() }
+        val dateSize = with(density) { minOf(11.sp.toDp(), (dayWidth - 4.dp) / 3).coerceAtLeast(7.dp).toSp() }
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth()) {
+                Box(Modifier.width(LessonColumnWidth))
+                repeat(7) { day ->
+                    val isToday = week.dates[day] == today.toString()
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Text("周${Weekdays[day]}", fontSize = weekdaySize, letterSpacing = 0.sp,
+                            modifier = Modifier.padding(top = 6.dp).testTag("weekday_$day"),
+                            lineHeight = weekdaySize * 1.27f, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                            color = if (isToday) palette.accent else palette.inkFaint,
+                            fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Medium)
+                    }
                 }
             }
-        }
-        val dateHeight = with(LocalDensity.current) { 20.sp.toDp() + 10.dp }
-        Row(Modifier.fillMaxWidth().height(dateHeight), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(LessonColumnWidth), contentAlignment = Alignment.Center) {
-                Text(runCatching { "${LocalDate.parse(week.dates.first()).monthValue}月" }.getOrDefault(""),
-                    fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, softWrap = false, color = palette.inkFaint,
-                    fontWeight = FontWeight.Medium)
-            }
-            WeekLayers(schedule, pager, Modifier.weight(1f).fillMaxHeight().testTag("week_date_viewport")) { current ->
-                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                    current.dates.forEachIndexed { day, date ->
-                        val isToday = date == today.toString()
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            Text(LocalDate.parse(date).format(DateTimeFormatter.ofPattern("M/d")), fontSize = 11.sp,
-                                modifier = Modifier.then(if (isToday) Modifier.popIn(520, enabled = intro).background(palette.accent, CircleShape) else Modifier)
-                                    .padding(horizontal = 5.dp, vertical = 2.dp).testTag("date_${current.number}_$day"),
-                                lineHeight = 13.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                                fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp,
-                                color = if (isToday) palette.onAccent else palette.inkSoft)
+            val dateHeight = with(density) { (dateSize.toDp() * 1.8f + 10.dp).coerceAtLeast(30.dp) }
+            Row(Modifier.fillMaxWidth().height(dateHeight), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(LessonColumnWidth), contentAlignment = Alignment.Center) {
+                    Text(runCatching { "${LocalDate.parse(week.dates.first()).monthValue}月" }.getOrDefault(""),
+                        fontSize = monthSize, lineHeight = monthSize * 1.2f, letterSpacing = 0.sp, maxLines = 1, softWrap = false, color = palette.inkFaint,
+                        fontWeight = FontWeight.Medium)
+                }
+                WeekLayers(schedule, pager, Modifier.weight(1f).fillMaxHeight().testTag("week_date_viewport")) { current ->
+                    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                        current.dates.forEachIndexed { day, date ->
+                            val isToday = date == today.toString()
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                Text(LocalDate.parse(date).format(DateTimeFormatter.ofPattern("M/d")), fontSize = dateSize,
+                                    modifier = Modifier.then(if (isToday) Modifier.popIn(520, enabled = intro).background(palette.accent, CircleShape) else Modifier)
+                                        .padding(horizontal = 2.dp, vertical = 2.dp).testTag("date_${current.number}_$day"),
+                                    lineHeight = dateSize * 1.25f, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                                    fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp,
+                                    color = if (isToday) palette.onAccent else palette.inkSoft)
+                            }
                         }
                     }
                 }

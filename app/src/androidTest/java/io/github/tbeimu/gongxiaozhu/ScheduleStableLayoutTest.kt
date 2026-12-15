@@ -11,7 +11,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -67,6 +69,42 @@ class ScheduleStableLayoutTest {
 
     @Test fun modeSwitchKeepsTheSamePosition() = verifyModeSwitch(1f)
     @Test fun modeSwitchKeepsTheSamePositionWithLargeFonts() = verifyModeSwitch(1.8f)
+
+    @Test fun weekUsesTheSpaceBetweenTheLessonColumnAndWeekDots() {
+        show(1f)
+        compose.onNodeWithTag("schedule_mode").performClick()
+        val host = bounds("layout_host")
+        val rail = bounds("lesson_start_1")
+        val days = bounds("week_course_viewport")
+        val dates = bounds("week_date_viewport")
+        val density = compose.activity.resources.displayMetrics.density
+        assertTrue(rail.left - host.left in 0f..3f * density)
+        assertTrue(days.left - host.left <= 39f * density)
+        assertEquals(rail.right, days.left, 1f)
+        assertEquals(rail.center.x, bounds("lesson_12").center.x, 1f)
+        assertEquals(days.left, dates.left, 1f)
+        assertEquals(days.right, dates.right, 1f)
+        assertEquals(days.right, bounds("week_dots").left, 1f)
+        for (day in 0..6) {
+            assertEquals(bounds("weekday_$day").center.x, bounds("date_1_$day").center.x, 1f)
+        }
+    }
+
+    @Test fun largeFontWeekHeaderKeepsAllSevenLabelsAndDates() {
+        show(2f)
+        compose.onNodeWithTag("schedule_mode").performClick()
+        for (day in 0..6) {
+            for (tag in listOf("weekday_$day", "date_1_$day")) {
+                compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get ->
+                    val results = mutableListOf<TextLayoutResult>()
+                    assertTrue(get(results))
+                    val layout = results.single()
+                    assertEquals(tag, 1, layout.lineCount)
+                    assertFalse(tag, layout.isLineEllipsized(0))
+                }
+            }
+        }
+    }
 
     private fun TestScope.verifyHeaders(fontScale: Float) {
         val notice = CampusConnectionNotice(backgroundScope)
