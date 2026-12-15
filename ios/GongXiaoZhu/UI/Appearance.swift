@@ -101,10 +101,22 @@ private extension UIColor {
     }
 }
 private struct GlassLight: View {
+    static let titles = ["冰蓝留白","薄荷微光","白桃雾","柔彩渐变","深海蓝","午夜靛蓝"]
+    private static let day: [[UInt32]] = [
+        [0xFFFFFF, 0xBBDCF8, 0xCCE6FF],
+        [0xF4FFFC, 0xBAECDC, 0xD6F5E7],
+        [0xFFFCFA, 0xFFCFD8, 0xFFE5DB],
+        [0xFBF8FF, 0xDECFFF, 0xFFD7E6],
+        [0xC3D9F1, 0xE9F5FF, 0xB5D6F5],
+        [0xDBE1FF, 0xBFC6ED, 0xC9D6FF]
+    ]
     private static let night: [[UInt32]] = [
-        [0x20436C, 0x104151, 0x443254], [0x104B49, 0x174055, 0x414431],
-        [0x393166, 0x173D60, 0x522946], [0x542640, 0x3D2854, 0x572F2B],
-        [0x543524, 0x402641, 0x602B38], [0x2F3946, 0x232F38, 0x344253]
+        [0x152B40, 0x264563, 0x213D5F],
+        [0x0D2024, 0x144B45, 0x163B38],
+        [0x281C27, 0x522E40, 0x412832],
+        [0x211C36, 0x3F3560, 0x512A43],
+        [0x071427, 0x123B60, 0x092645],
+        [0x1C2859, 0x080B21, 0x101336]
     ]
     let preferences: AppearancePreferences
     let dark: Bool
@@ -115,12 +127,7 @@ private struct GlassLight: View {
             let color = Color(red: rgb[0], green: rgb[1], blue: rgb[2])
             return Array(repeating: base.mixed(with: color, fraction: dark ? 0.23 : 0.34), count: 3)
         }
-        if dark { return Self.night[preferences.preset].map { Color(hex: $0) } }
-        let bloom: [UInt32] = [0xFFD9C4, 0xFFF0B8, 0xFFCFE0, 0xFFDDB5, 0xFFC7CF, 0xCFE0F5]
-        let swatch = AppearanceStore.swatches[preferences.preset]
-        return [swatch[0], swatch[1], Color(hex: bloom[preferences.preset])].map {
-            base.mixed(with: $0, fraction: 0.93)
-        }
+        return (dark ? Self.night : Self.day)[preferences.preset].map { Color(hex: $0) }
     }
     var body: some View {
         let light = colors
@@ -133,6 +140,33 @@ private struct GlassLight: View {
                     center: CGPoint(x: w*x, y: h*y), startRadius: 0, endRadius: span*radius))
             }
             guard w > 0, h > 0 else { return }
+            if preferences.mode == "preset" {
+                context.fill(bounds, with: .color(light[0]))
+                context.scaleBy(x: w / h, y: 1)
+                let square = Path(CGRect(x: 0, y: 0, width: h, height: h))
+                func glow(_ color: Color, _ x: CGFloat, _ y: CGFloat, _ radius: CGFloat) {
+                    context.fill(square, with: .radialGradient(Gradient(colors: [color, color.opacity(0)]),
+                        center: CGPoint(x: h*x, y: h*y), startRadius: 0, endRadius: h*radius))
+                }
+                switch preferences.preset {
+                case 0, 5:
+                    context.fill(square, with: .radialGradient(Gradient(colors: [light[0], light[0], light[2], light[1]]),
+                        center: CGPoint(x: h*0.5, y: h*0.46), startRadius: 0, endRadius: h*0.72))
+                case 1:
+                    glow(light[1], 0.05, 0.02, 1.05)
+                    glow(light[2], 0.95, 1, 0.82)
+                case 2:
+                    glow(light[2], 0.82, 1, 0.92)
+                    glow(light[1], 0, 0.93, 1.05)
+                case 3:
+                    glow(light[1], 0, 0.08, 0.88)
+                    glow(light[2], 1, 0.86, 0.95)
+                default:
+                    context.fill(square, with: .linearGradient(Gradient(colors: [light[0], light[2], light[1]]),
+                        startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
+                }
+                return
+            }
             pool(light[0], 0.08, 0.17, 0.86)
             pool(light[2], 0.94, 0.46, 0.64)
             pool(light[1], 0.10, 0.82, 0.78)
@@ -342,7 +376,7 @@ private struct GlassPreview: View {
         let p = app.appearance.preferences
         let theme = p.theme == "system" ? "跟随系统" : (p.theme == "dark" ? "深色" : "浅色")
         let name = ["朱红", "晴空蓝", "松绿", "暮紫"][p.accent]
-        let background = p.mode == "preset" ? AppearanceStore.titles[p.preset] : (p.mode == "photo" ? "自选图片" : "图片主色")
+        let background = p.mode == "preset" ? GlassLight.titles[p.preset] : (p.mode == "photo" ? "自选图片" : "图片主色")
         return "\(theme) · \(name) · \(background)"
     }
     var body: some View {
@@ -538,7 +572,7 @@ struct AppearancePage: View {
                                 let current = appearance.preferences
                                 let selected = current.mode == "preset" && current.preset == index
                                 Button { appearance.preferences.preset = index; appearance.preferences.mode = "preset" } label: {
-                                    Text(AppearanceStore.titles[index]).font(.subheadline).frame(maxWidth: .infinity).padding(.vertical, 20)
+                                    Text(current.liquidGlassEnabled ? GlassLight.titles[index] : AppearanceStore.titles[index]).font(.subheadline).frame(maxWidth: .infinity).padding(.vertical, 20)
                                         .background {
                                             if current.liquidGlassEnabled {
                                                 GlassLight(preferences: AppearancePreferences(preset: index), dark: scheme == .dark)

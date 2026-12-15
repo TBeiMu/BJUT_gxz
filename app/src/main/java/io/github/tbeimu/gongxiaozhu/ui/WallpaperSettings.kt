@@ -137,7 +137,7 @@ private fun AppearanceHeroHeading(wallpaper: WallpaperState) {
 private fun AppearanceHeroSummary(wallpaper: WallpaperState) {
     val preferences = wallpaper.preferences
     val detail = if (!preferences.liquidGlassEnabled) "通透 ${100 - preferences.activeOpacity}%"
-        else if (preferences.mode == WallpaperMode.PRESET) preferences.preset.title else wallpaperModeLabel(preferences.mode)
+        else if (preferences.mode == WallpaperMode.PRESET) preferences.preset.glassTitle else wallpaperModeLabel(preferences.mode)
     Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(7.dp).clip(CircleShape).background(gxz.accent))
@@ -289,7 +289,7 @@ private fun BackgroundPresetGrid(wallpaper: WallpaperState) {
                         val background = if (palette.liquidGlassEnabled) {
                             val lights = liquidLights(preset, null, palette.dark)
                             Modifier.background(if (palette.dark) Color(0xFF090F1D) else Color(0xFFF5F6F8))
-                                .drawBehind { drawLiquidLights(lights, palette.dark) }
+                                .drawBehind { drawGlassPreset(preset, lights) }
                         } else {
                             val source = wallpaperPresetSwatch(preset)
                             val colors = if (palette.dark) source.map { lerp(it, Color(0xFF17202A), .64f) } else source
@@ -305,7 +305,7 @@ private fun BackgroundPresetGrid(wallpaper: WallpaperState) {
                             .selectable(selected, interactionSource = interaction, indication = null,
                                 enabled = !wallpaper.busy, role = Role.RadioButton,
                                 onClick = { wallpaper.selectPreset(preset) }).padding(11.dp)) {
-                            Text(preset.title, Modifier.align(Alignment.BottomStart).padding(top = 22.dp),
+                            Text(if (palette.liquidGlassEnabled) preset.glassTitle else preset.title, Modifier.align(Alignment.BottomStart).padding(top = 22.dp),
                                 style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
                                 color = if (palette.dark) Color.White else palette.ink,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)

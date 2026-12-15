@@ -57,22 +57,68 @@ internal fun Modifier.recordFrost(frost: ScheduleBackdrop?, source: ScheduleBack
 }
 
 internal fun liquidLights(preset: WallpaperPreset, system: List<Color>?, dark: Boolean): List<Color> {
-    if (dark && system.isNullOrEmpty()) {
-        // Separate night hues retain chroma without raising the black level.
-        return when (preset) {
-            WallpaperPreset.BLUE_CYAN -> listOf(0xFF20436C, 0xFF104151, 0xFF443254)
-            WallpaperPreset.MINT -> listOf(0xFF104B49, 0xFF174055, 0xFF414431)
-            WallpaperPreset.LAVENDER -> listOf(0xFF393166, 0xFF173D60, 0xFF522946)
-            WallpaperPreset.PINK -> listOf(0xFF542640, 0xFF3D2854, 0xFF572F2B)
-            WallpaperPreset.APRICOT -> listOf(0xFF543524, 0xFF402641, 0xFF602B38)
-            WallpaperPreset.GRAY -> listOf(0xFF2F3946, 0xFF232F38, 0xFF344253)
-        }.map { Color(it) }
+    if (system.isNullOrEmpty()) return when (preset) {
+        WallpaperPreset.BLUE_CYAN -> if (dark) listOf(Color(0xFF152B40), Color(0xFF264563), Color(0xFF213D5F))
+            else listOf(Color(0xFFFFFFFF), Color(0xFFBBDCF8), Color(0xFFCCE6FF))
+        WallpaperPreset.MINT -> if (dark) listOf(Color(0xFF0D2024), Color(0xFF144B45), Color(0xFF163B38))
+            else listOf(Color(0xFFF4FFFC), Color(0xFFBAECDC), Color(0xFFD6F5E7))
+        WallpaperPreset.LAVENDER -> if (dark) listOf(Color(0xFF281C27), Color(0xFF522E40), Color(0xFF412832))
+            else listOf(Color(0xFFFFFCFA), Color(0xFFFFCFD8), Color(0xFFFFE5DB))
+        WallpaperPreset.PINK -> if (dark) listOf(Color(0xFF211C36), Color(0xFF3F3560), Color(0xFF512A43))
+            else listOf(Color(0xFFFBF8FF), Color(0xFFDECFFF), Color(0xFFFFD7E6))
+        WallpaperPreset.APRICOT -> if (dark) listOf(Color(0xFF071427), Color(0xFF123B60), Color(0xFF092645))
+            else listOf(Color(0xFFC3D9F1), Color(0xFFE9F5FF), Color(0xFFB5D6F5))
+        WallpaperPreset.GRAY -> if (dark) listOf(Color(0xFF1C2859), Color(0xFF080B21), Color(0xFF101336))
+            else listOf(Color(0xFFDBE1FF), Color(0xFFBFC6ED), Color(0xFFC9D6FF))
     }
-    val colors = system?.takeIf { it.isNotEmpty() } ?: (wallpaperPresetSwatch(preset).take(2) + wallpaperPresetBloom(preset))
+    val colors = system
     val paper = if (dark) Color(0xFF101523) else Color(0xFFF1F6FC)
     return List(3) { index ->
         val source = colors[index % colors.size]
-        lerp(paper, source, if (dark) .23f else if (system.isNullOrEmpty()) .93f else .34f)
+        lerp(paper, source, if (dark) .23f else .34f)
+    }
+}
+
+internal val WallpaperPreset.glassTitle: String
+    get() = when (this) {
+        WallpaperPreset.BLUE_CYAN -> "冰蓝留白"
+        WallpaperPreset.MINT -> "薄荷微光"
+        WallpaperPreset.LAVENDER -> "白桃雾"
+        WallpaperPreset.PINK -> "柔彩渐变"
+        WallpaperPreset.APRICOT -> "深海蓝"
+        WallpaperPreset.GRAY -> "午夜靛蓝"
+    }
+
+// Normalise both axes so the picker, preview and timetable share the same composition.
+internal fun DrawScope.drawGlassPreset(preset: WallpaperPreset, colors: List<Color>) {
+    val w = size.width
+    val h = size.height
+    if (w <= 0f || h <= 0f) return
+    val (base, first, second) = colors
+    drawRect(base)
+    scale(w / h, 1f, Offset.Zero) {
+        fun glow(color: Color, x: Float, y: Float, radius: Float) {
+            drawRect(Brush.radialGradient(listOf(color, color.copy(alpha = 0f)),
+                Offset(x * h, y * h), radius * h), size = Size(h, h))
+        }
+        when (preset) {
+            WallpaperPreset.BLUE_CYAN, WallpaperPreset.GRAY -> drawRect(Brush.radialGradient(
+                listOf(base, base, second, first), Offset(.5f * h, .46f * h), .72f * h), size = Size(h, h))
+            WallpaperPreset.MINT -> {
+                glow(first, .05f, .02f, 1.05f)
+                glow(second, .95f, 1f, .82f)
+            }
+            WallpaperPreset.LAVENDER -> {
+                glow(second, .82f, 1f, .92f)
+                glow(first, 0f, .93f, 1.05f)
+            }
+            WallpaperPreset.PINK -> {
+                glow(first, 0f, .08f, .88f)
+                glow(second, 1f, .86f, .95f)
+            }
+            WallpaperPreset.APRICOT -> drawRect(Brush.verticalGradient(listOf(base, second, first)),
+                size = Size(h, h))
+        }
     }
 }
 

@@ -139,6 +139,21 @@ class WallpaperTest {
         assertNotNull(store.loadImage(store.loadPreferences()))
     }
 
+    @Test fun sixGlassPresetsHaveDedicatedNamesAndPersist() {
+        store.save(WallpaperPreferences(liquidGlassEnabled = true))
+        show(1.6f)
+        val names = listOf("冰蓝留白", "薄荷微光", "白桃雾", "柔彩渐变", "深海蓝", "午夜靛蓝")
+        for ((index, preset) in WallpaperPreset.entries.withIndex()) {
+            val tag = "wallpaper_preset_${preset.name}"
+            compose.onNodeWithTag(tag).performScrollTo()
+            compose.onNodeWithText(names[index]).assertIsDisplayed()
+            compose.onNodeWithTag(tag).performClick()
+            compose.waitUntil(5000) { !state.busy && store.loadPreferences().preset == preset }
+            compose.onNodeWithTag(tag).assertIsSelected()
+        }
+        preview("glass-six-presets")
+    }
+
     @Test fun sixPresetsPersistAndRemainUsableWithLargeText() {
         show(1.6f)
         for (preset in WallpaperPreset.entries) {
@@ -384,7 +399,7 @@ class WallpaperTest {
         val sample = compose.onNodeWithTag("wallpaper_preview")
         val dock = compose.onNodeWithTag("glass_preview_dock")
         val bounds = dock.fetchSemanticsNode().boundsInRoot
-        compose.onNodeWithText("深色 · 松绿 · 薰衣草").assertIsDisplayed()
+        compose.onNodeWithText("深色 · 松绿 · 白桃雾").assertIsDisplayed()
         preview("glass-settings-dark")
         val accent = accentColors(AccentPreset.GREEN, true).first
         val pixels = dock.captureToImage().toPixelMap()
@@ -404,7 +419,7 @@ class WallpaperTest {
         compose.onNodeWithTag("appearance_combo_SKY").performScrollTo().performClick()
         compose.waitUntil(5000) { !state.busy && state.preferences.themeMode == AppThemeMode.LIGHT }
         sample.performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("浅色 · 晴空蓝 · 薰衣草").assertExists()
+        compose.onNodeWithText("浅色 · 晴空蓝 · 白桃雾").assertExists()
         assertTrue(dock.captureToImage().toPixelMap()[pixels.width / 6, pixels.height * 47 / 58].blue > .65f)
     }
 

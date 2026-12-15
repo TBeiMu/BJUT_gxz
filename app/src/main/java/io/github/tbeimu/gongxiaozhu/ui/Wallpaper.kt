@@ -279,7 +279,8 @@ internal fun WallpaperBackground(wallpaper: WallpaperState, modifier: Modifier =
                     Offset(size.width * .2f, 0f), maxOf(size.width, size.height * .5f)), alpha = 1f - mix)
             }
             if (mix > 0f) Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = mix }) {
-                drawLiquidLights(lights, dark)
+                if (preferences.mode == WallpaperMode.PRESET) drawGlassPreset(preset, lights)
+                else drawLiquidLights(lights, dark)
             }
         }
     }
