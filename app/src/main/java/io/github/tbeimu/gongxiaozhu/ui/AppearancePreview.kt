@@ -79,8 +79,8 @@ private fun GlassPreview(wallpaper: WallpaperState, palette: GxzPalette, modifie
                                 val occupied = day % 3 == row
                                 val tone = courses[day]
                                 val y = (1.8f + row * 1.13f) * line
-                                sampleRect(if (occupied) tone.fill else palette.well, x - .41f * cell, y,
-                                    cell * .82f, line, cell * .2f)
+                                if (occupied) sampleCourse(tone, palette, x - .41f * cell, y, cell * .82f, line, cell * .24f)
+                                else sampleRect(palette.well, x - .41f * cell, y, cell * .82f, line, cell * .2f)
                                 if (occupied) sampleRect(tone.text.copy(alpha = .55f), x - .19f * cell,
                                     y + line * .28f, cell * .38f, line * .11f, line * .06f)
                             }
@@ -122,6 +122,17 @@ private fun PreviewTile(icon: AppGlyph, palette: GxzPalette, u: Dp) {
 
 private fun DrawScope.sampleRect(color: Color, x: Float, y: Float, width: Float, height: Float, radius: Float) =
     drawRoundRect(color, Offset(x, y), Size(width, height), CornerRadius(radius))
+
+private fun DrawScope.sampleCourse(tone: CourseTone, palette: GxzPalette, x: Float, y: Float,
+    width: Float, height: Float, radius: Float) {
+    if (!palette.liquidGlassEnabled) return sampleRect(tone.fill, x, y, width, height, radius)
+    val tint = tone.glassTint(palette.dark, past = false)
+    val start = Offset(x, y)
+    val bounds = Size(width, height)
+    val corner = CornerRadius(radius)
+    drawRoundRect(courseDye(tint, palette.dark, start, start + Offset(width, height)), start, bounds, corner)
+    drawRoundRect(liquidRim(palette.dark), start, bounds, corner, style = Stroke(height * .055f))
+}
 
 private fun DrawScope.sampleCard(palette: GxzPalette, x: Float, y: Float, width: Float, height: Float, radius: Float) {
     if (palette.glass.alpha != 0f) sampleRect(palette.glass, x, y, width, height, radius)
@@ -205,7 +216,7 @@ private fun DrawScope.drawCompactAppearance(palette: GxzPalette) {
     listOf(0, 2, 3).forEachIndexed { index, hue ->
         val tone = courseTone(hue, palette.dark)
         val x = 12f + 47f * index
-        sampleRect(tone.fill, x, 72f, 42f, 22f, 5f)
+        sampleCourse(tone, palette, x, 72f, 42f, 22f, 5f)
         sampleRect(tone.text.copy(alpha = .32f), x + 7f, 79f, 21f, 2.5f, 1.25f)
     }
     sampleRect(palette.inkFaint.copy(alpha = .22f), 62f, 103f, 36f, 2.5f, 1.25f)

@@ -193,6 +193,38 @@ private func glassRim(dark: Bool) -> LinearGradient {
     ], startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
+struct CourseGlass {
+    private static let paper: [UInt32] = [0xD8E6F5, 0xE4DCF4, 0xD8EDE1, 0xF5DED8, 0xF2E8CC, 0xD7EBED]
+    private static let day: [UInt32] = [0x86B6EF, 0xB89CE8, 0x72CCA2, 0xF29E9B, 0xEDB972, 0x6BCCD2]
+    private static let night: [UInt32] = [0x345875, 0x58437B, 0x295F50, 0x773F46, 0x715130, 0x235966]
+    let index: Int
+    let past: Bool
+    var paperColor: Color { Color(hex: Self.paper[index]) }
+    init(index: Int, past: Bool = false) {
+        self.index = index % Self.paper.count
+        self.past = past
+    }
+    init(_ course: Course, last: Int, now: Date) {
+        let index = course.name.unicodeScalars.reduce(0) { ($0 + Int($1.value)) % Self.paper.count }
+        let today = ShanghaiClock.day(now)
+        let ended = LessonTimes.end(last).map { ShanghaiClock.format(now, "HH:mm") >= $0 } ?? false
+        self.init(index: index, past: course.date < today || (course.date == today && ended))
+    }
+    func color(dark: Bool) -> Color {
+        let hue = Color(hex: (dark ? Self.night : Self.day)[index])
+        return past ? hue.mixed(with: Color(hex: dark ? 0x303640 : 0xE2E7ED), fraction: 0.68) : hue
+    }
+    func opacity(dark: Bool) -> Double { past ? 0.54 : (dark ? 0.72 : 0.66) }
+    func gradient(dark: Bool) -> Gradient {
+        let tint = color(dark: dark), alpha = opacity(dark: dark)
+        return Gradient(stops: [
+            .init(color: tint.mixed(with: .white, fraction: dark ? 0.10 : 0.34).opacity(alpha), location: 0),
+            .init(color: tint.opacity(alpha * 0.86), location: 0.43),
+            .init(color: tint.opacity(alpha + 0.14), location: 1)
+        ])
+    }
+}
+
 struct GlassSurface<S: InsettableShape>: View {
     @Environment(AppState.self) private var app
     @Environment(\.colorScheme) private var scheme
@@ -201,6 +233,8 @@ struct GlassSurface<S: InsettableShape>: View {
     @Environment(\.colorSchemeContrast) private var contrast
     let shape: S
     var dock = false
+    var course: CourseGlass? = nil
+    var compact = false
     private var dark: Bool { scheme == .dark }
     private var sheen: LinearGradient {
         LinearGradient(stops: [.init(color: .white.opacity(dark ? 0.13 : 0.42), location: 0),
@@ -227,20 +261,29 @@ struct GlassSurface<S: InsettableShape>: View {
     var body: some View {
         let preferences = app.appearance.preferences
         let tint = dark ? Color(hex: 0x20232B) : Color.white
-        let opacity = dock ? 0.48 : 1 - preferences.activeTransparency / 100
+        let opacity = course?.opacity(dark: dark) ?? (dock ? 0.48 : 1 - preferences.activeTransparency / 100)
         let alpha = reduceTransparency ? 1 : (contrast == .increased ? max(0.8, opacity) : opacity)
         let strength = min(1, alpha * 4, (1 - alpha) * 5)
         ZStack {
             if preferences.liquidGlassEnabled {
                 if alpha > 0 {
                     if alpha < 1 { material.opacity(min(1, alpha * 4)) }
-                    shape.fill(tint.opacity(alpha))
-                        .shadow(color: .black.opacity((dark ? 0.22 : 0.12) * min(1, alpha * 4)),
-                                radius: dock ? 10 : 6, y: dock ? 4 : 2)
+                    Group {
+                        if let course, !reduceTransparency, contrast != .increased {
+                            shape.fill(LinearGradient(gradient: course.gradient(dark: dark), startPoint: .topLeading, endPoint: .bottomTrailing))
+                            shape.fill(LinearGradient(stops: [.init(color: .clear, location: 0.84),
+                                .init(color: .white.opacity(dark ? 0.10 : 0.24), location: 0.97), .init(color: .clear, location: 1)],
+                                startPoint: .top, endPoint: .bottom))
+                        } else {
+                            shape.fill((course?.color(dark: dark) ?? tint).opacity(alpha))
+                        }
+                    }
+                    .shadow(color: .black.opacity((dark ? 0.20 : 0.10) * min(1, alpha * 4)),
+                            radius: compact ? 2 : (dock ? 10 : 6), y: compact ? 1 : (dock ? 4 : 2))
                     shape.fill(sheen).opacity(strength)
-                    shape.strokeBorder(bevel, lineWidth: dock ? 3.5 : 2.4).opacity(strength)
+                    shape.strokeBorder(bevel, lineWidth: compact ? 1.6 : 2.5).opacity(strength)
                 }
-                shape.strokeBorder(glassRim(dark: dark), lineWidth: dock ? 1 : 0.9)
+                shape.strokeBorder(glassRim(dark: dark), lineWidth: compact ? 0.7 : (dock ? 1 : 0.9))
             } else if dock {
                 shape.fill(.white)
                 shape.strokeBorder(.black.opacity(0.06), lineWidth: 0.5)
@@ -340,7 +383,7 @@ private struct GlassPreview: View {
     private var timetable: some View {
         let ink = scheme == .dark ? Color.white : Color.black
         let mark = accent
-        let tones: [UInt32] = [0xD8E6F5, 0xE4DCF4, 0xD8EDE1, 0xF5DED8, 0xF2E8CC, 0xD7EBED]
+        let dark = scheme == .dark
         return Canvas { context, size in
             let cell = size.width / 8, line = size.height / 6
             for day in 0..<7 {
@@ -352,12 +395,14 @@ private struct GlassPreview: View {
                     let occupied = day % 3 == row
                     let y = (1.8 + CGFloat(row) * 1.13) * line
                     let rect = CGRect(x: x - 0.41 * cell, y: y, width: cell * 0.82, height: line)
-                    let fill = occupied ? Color(hex: tones[day % tones.count]) : ink.opacity(0.055)
-                    context.fill(Path(roundedRect: rect, cornerRadius: cell * 0.2), with: .color(fill))
+                    let tile = Path(roundedRect: rect, cornerRadius: cell * 0.24)
                     if occupied {
+                        context.fill(tile, with: .linearGradient(CourseGlass(index: day).gradient(dark: dark), startPoint: rect.origin,
+                            endPoint: CGPoint(x: rect.maxX, y: rect.maxY)))
+                        context.stroke(tile, with: .color(.white.opacity(dark ? 0.38 : 0.85)), lineWidth: line * 0.055)
                         let dash = CGRect(x: x - 0.19 * cell, y: y + line * 0.28, width: cell * 0.38, height: line * 0.11)
-                        context.fill(Path(roundedRect: dash, cornerRadius: line * 0.06), with: .color(.black.opacity(0.4)))
-                    }
+                        context.fill(Path(roundedRect: dash, cornerRadius: line * 0.06), with: .color(ink.opacity(0.55)))
+                    } else { context.fill(tile, with: .color(ink.opacity(0.055))) }
                 }
             }
         }

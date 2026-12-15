@@ -20,7 +20,7 @@ struct ScheduleHome: View {
             else if let display = app.display {
                 if app.wholeWeek {
                     WeekPager(week: app.selectedWeek, count: display.weeks.count, animated: !reduceMotion, change: { app.selectedWeek = $0 }) { week in
-                        AnyView(WeekGrid(week: display.weeks[week - 1], select: { detail = CourseSelection(courses: $0) }).environment(app))
+                        AnyView(WeekGrid(week: display.weeks[week - 1], now: now, select: { detail = CourseSelection(courses: $0) }).environment(app))
                     }
                 } else {
                     ScrollView {
@@ -66,7 +66,12 @@ struct ScheduleHome: View {
                 Menu {
                     Button("添加自定义课程", systemImage: "plus") { Task { await app.editCourse() } }
                     Button("导入／管理课表", systemImage: "arrow.triangle.2.circlepath") { app.open(.schedule) }
-                } label: { Image(systemName: "plus").font(.title3).frame(width: 44, height: 44).background(.white.opacity(0.5), in: Circle()) }.accessibilityLabel("课表操作")
+                } label: {
+                    Image(systemName: "plus").font(.title3).frame(width: 44, height: 44).background {
+                        if app.appearance.preferences.liquidGlassEnabled { GlassSurface(shape: Circle(), dock: true, compact: true) }
+                        else { Circle().fill(.white.opacity(0.5)) }
+                    }
+                }.accessibilityLabel("课表操作")
             }
             TimelineView(.periodic(from: .now, by: 60)) { context in Text(ShanghaiClock.format(context.date, "M 月 d 日 EEEE")).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
             ZStack(alignment: .topLeading) {
@@ -87,14 +92,32 @@ struct ScheduleHome: View {
         HStack { Text(date == ShanghaiClock.day() ? "今日课程" : date).font(.headline); Spacer(); Button { app.selectedWeek = max(1, app.selectedWeek - 1) } label: { Image(systemName: "chevron.left").frame(width: 35, height: 35) }.disabled(app.selectedWeek <= 1); Button { app.selectedWeek = min(app.display?.weeks.count ?? 1, app.selectedWeek + 1) } label: { Image(systemName: "chevron.right").frame(width: 35, height: 35) }.disabled(app.selectedWeek >= (app.display?.weeks.count ?? 1)) }
         if courses.isEmpty { EmptyCard(title: "今天没有课程", detail: "留一点时间给自己。", symbol: "sun.max") }
         ForEach(courses, id: \.occurrenceKey) { course in
+            let glass = app.appearance.preferences.liquidGlassEnabled
+            let tone = CourseGlass(course, last: course.lessons.max() ?? 0, now: now)
             Button { detail = CourseSelection(courses: [course]) } label: {
                 HStack(alignment: .top, spacing: 14) {
                     VStack(alignment: .leading, spacing: 4) { Text(LessonTimes.start(course.lessons.min() ?? 0) ?? "—").font(.headline.monospacedDigit()); Text(LessonTimes.end(course.lessons.max() ?? 0) ?? "—").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }.frame(width: 55, alignment: .leading).padding(.top, 14)
-                    AppCard { VStack(alignment: .leading, spacing: 8) { Text(course.name).font(.headline); if !course.location.isEmpty { Label(course.location, systemImage: "mappin").font(.subheadline).foregroundStyle(.secondary) }; Text(LessonTimes.label(course.lessons)).font(.caption).foregroundStyle(.secondary); liveCourse(course) } }
+                    if glass {
+                        todayContent(course, past: tone.past, glass: true)
+                            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                            .background { GlassSurface(shape: RoundedRectangle(cornerRadius: 20), course: tone) }
+                    } else {
+                        AppCard { todayContent(course, past: false, glass: false) }
+                    }
                 }.foregroundStyle(.primary)
-            }.buttonStyle(.plain)
+            }.glassPress(glass)
         }
         examSummary(from: date)
+    }
+    private func todayContent(_ course: Course, past: Bool, glass: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(course.name).font(.headline)
+            Group {
+                if !course.location.isEmpty { Label(course.location, systemImage: "mappin").font(.subheadline) }
+                Text(LessonTimes.label(course.lessons) + (past ? " · 已结束" : "")).font(.caption)
+            }.foregroundStyle(glass ? AnyShapeStyle(Color.primary.opacity(0.89)) : AnyShapeStyle(.secondary))
+            liveCourse(course)
+        }
     }
     @ViewBuilder private func examSummary(from day: String) -> some View {
         if app.loaded, app.academicError == nil,
@@ -118,7 +141,8 @@ struct ScheduleHome: View {
         }
         if let current = intervals.first(where: { now >= $0.0 && now <= $0.1 }) {
             ProgressView(value: now.timeIntervalSince(current.0), total: current.1.timeIntervalSince(current.0)).tint(app.appearance.accent)
-            Text("正在上课 · 本节还剩 \(max(1, Int(ceil(current.1.timeIntervalSince(now) / 60)))) 分钟").font(.caption).foregroundStyle(app.appearance.accent)
+            Text("正在上课 · 本节还剩 \(max(1, Int(ceil(current.1.timeIntervalSince(now) / 60)))) 分钟").font(.caption)
+                .foregroundStyle(app.appearance.preferences.liquidGlassEnabled ? Color.primary : app.appearance.accent)
         }
     }
 }
@@ -205,6 +229,7 @@ struct WeekGrid: View {
     @Environment(\.dynamicTypeSize) var typeSize
     @ScaledMetric(relativeTo: .body) private var rowHeight = 58.0
     let week: ScheduleWeek
+    let now: Date
     let select: ([Course]) -> Void
     private let names = ["一", "二", "三", "四", "五", "六", "日"]
     var body: some View {
@@ -223,19 +248,41 @@ struct WeekGrid: View {
                     ZStack(alignment: .topLeading) {
                         HStack(alignment: .top, spacing: 0) {
                             VStack(spacing: 0) { ForEach(1...rows, id: \.self) { lesson in VStack(spacing: 3) { Text(LessonTimes.start(lesson) ?? "").font(.system(size: 8)); Text("\(lesson)").font(.caption.weight(.semibold)); Text(LessonTimes.end(lesson) ?? "").font(.system(size: 8)) }.foregroundStyle(.secondary).frame(width: rail, height: rowHeight) } }
-                            ForEach(0..<7) { _ in Rectangle().fill(.primary.opacity(0.025)).frame(width: column - 1).overlay(alignment: .trailing) { Rectangle().fill(.primary.opacity(0.04)).frame(width: 0.5) }.padding(.trailing, 1) }
+                            ForEach(0..<7) { day in
+                                Rectangle().fill(.primary.opacity(week.dates[day] == ShanghaiClock.day(now) ? 0.04 : (day >= 5 ? 0.02 : 0)))
+                                    .frame(width: column - 1).overlay(alignment: .trailing) { Rectangle().fill(.primary.opacity(0.04)).frame(width: 0.5) }.padding(.trailing, 1)
+                            }
                         }.frame(height: CGFloat(rows) * rowHeight)
                         ForEach(courseBlocks(week)) { block in
-                            Button { select(block.courses) } label: {
-                                VStack(spacing: 4) { Text(block.courses[0].name).font(.system(size: 12, weight: .medium)).multilineTextAlignment(.center); if !block.courses[0].location.isEmpty { Text(block.courses[0].location).font(.system(size: 10)).multilineTextAlignment(.center) }; if block.courses.count > 1 { Text("共 \(block.courses.count) 门").font(.system(size: 9)) } }.padding(4).frame(width: max(1, column - 4), height: max(1, CGFloat(block.last - block.first + 1) * rowHeight - 4)).foregroundStyle(Color(hex: 0x26364A)).background(courseColor(block.courses[0]), in: RoundedRectangle(cornerRadius: 8)).clipped()
-                            }.buttonStyle(.plain).offset(x: rail + CGFloat(block.day) * column + 2, y: CGFloat(block.first - 1) * rowHeight + 2)
+                            courseButton(block, column: column)
+                                .offset(x: rail + CGFloat(block.day) * column + 2, y: CGFloat(block.first - 1) * rowHeight + 2)
                         }
                     }
                 }.frame(width: width).padding(.horizontal, inset)
             }
         }
     }
-    private func courseColor(_ course: Course) -> Color { let palette: [UInt32] = [0xD8E6F5, 0xE4DCF4, 0xD8EDE1, 0xF5DED8, 0xF2E8CC, 0xD7EBED]; let hash = course.name.unicodeScalars.reduce(0) { ($0 + Int($1.value)) % palette.count }; return Color(hex: palette[hash]) }
+    private func courseButton(_ block: CourseBlock, column: CGFloat) -> some View {
+        let glass = app.appearance.preferences.liquidGlassEnabled
+        let course = block.courses[0]
+        let tone = CourseGlass(course, last: block.last, now: now)
+        let shape = RoundedRectangle(cornerRadius: glass ? 10 : 8)
+        return Button { select(block.courses) } label: {
+            VStack(spacing: 4) {
+                Text(course.name).font(.system(size: 12, weight: glass ? .semibold : .medium))
+                if !course.location.isEmpty { Text(course.location).font(.system(size: 10)).opacity(glass ? 0.89 : 1) }
+                if block.courses.count > 1 { Text("共 \(block.courses.count) 门").font(.system(size: 9)) }
+            }
+            .multilineTextAlignment(.center).padding(4)
+            .frame(width: max(1, column - 4), height: max(1, CGFloat(block.last - block.first + 1) * rowHeight - 4))
+            .foregroundStyle(glass ? Color.primary : Color(hex: 0x26364A)).clipShape(shape)
+            .background {
+                if glass { GlassSurface(shape: shape, course: tone, compact: true) }
+                else { shape.fill(tone.paperColor) }
+            }
+            .contentShape(shape)
+        }.glassPress(glass)
+    }
 }
 
 /// Rebase the three native pages without losing the rendered position when a new drag interrupts settling.

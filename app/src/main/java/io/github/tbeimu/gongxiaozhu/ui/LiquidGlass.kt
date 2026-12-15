@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
@@ -18,6 +19,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.geometry.CornerRadius
@@ -148,25 +150,53 @@ internal fun liquidRim(dark: Boolean) = Brush.linearGradient(
     1f to Color.White.copy(alpha = if (dark) .55f else 1f),
 )
 
-internal fun Modifier.liquidSurface(palette: GxzPalette, shape: Shape, dock: Boolean): Modifier = composed {
+// Course colour encodes identity. It must remain recognisable even when ordinary
+// cards are transparent. A finished course keeps a quieter version of the same hue.
+internal fun CourseTone.glassTint(dark: Boolean, past: Boolean): Color {
+    val base = lerp(fill, strong, if (dark) .26f else .52f)
+    val color = if (past) lerp(base, if (dark) Color(0xFF303640) else Color(0xFFE2E7ED), .68f) else base
+    return color.copy(alpha = if (past) .54f else if (dark) .72f else .66f)
+}
+
+internal fun courseDye(color: Color, dark: Boolean, start: Offset, end: Offset) = Brush.linearGradient(
+    0f to lerp(color, Color.White, if (dark) .1f else .34f),
+    .43f to color.copy(alpha = color.alpha * .86f),
+    1f to color.copy(alpha = color.alpha + .14f), start = start, end = end)
+
+internal fun Modifier.courseSurface(palette: GxzPalette, tone: CourseTone, shape: Shape,
+    past: Boolean, compact: Boolean): Modifier {
+    if (palette.liquidGlassEnabled) return liquidSurface(palette, shape, dock = false,
+        courseTint = tone.glassTint(palette.dark, past), compact = compact)
+    return then(if (compact && !past) Modifier.shadow(1.dp, shape, ambientColor = tone.strong, spotColor = tone.strong)
+        else Modifier).clip(shape).background(if (past) palette.ink.copy(alpha = if (palette.dark) .06f else .045f) else tone.fill)
+}
+
+internal fun Modifier.liquidSurface(palette: GxzPalette, shape: Shape, dock: Boolean,
+    courseTint: Color? = null, compact: Boolean = false): Modifier = composed {
     val source = LocalGlassBackdrop.current
-    val tint = if (dock) palette.glassDock else palette.glass
+    val tint = courseTint ?: if (dock) palette.glassDock else palette.glass
     val rim = remember(palette.dark) { liquidRim(palette.dark) }
-    val edge = if (dock) 1.dp else .9.dp
+    val edge = when { compact -> .7.dp; dock -> 1.dp; else -> .9.dp }
     if (tint.alpha == 0f) return@composed clip(shape).border(edge, rim, shape)
     val refracted = if (source != null && tint.alpha < 1f && Build.VERSION.SDK_INT >= 33)
         rememberGraphicsLayer() else null
     // Changing the slider or scrolling a card should not recompile its shader.
     val lensShader = if (Build.VERSION.SDK_INT >= 33 && refracted != null) remember { GlassLens() } else null
     var origin by remember { mutableStateOf(Offset.Zero) }
-    val shadow = Shadow(radius = if (dock) 12.dp else 7.dp, offset = DpOffset(0.dp, if (dock) 4.dp else 2.dp),
-        color = if (palette.dark) Color.Black else Color(0xFF294574),
-        alpha = (if (palette.dark) .30f else if (dock) .20f else .14f) * (tint.alpha * 4).coerceAtMost(1f))
+    val shadow = Shadow(radius = when { compact -> 2.dp; dock -> 12.dp; else -> 7.dp },
+        offset = DpOffset(0.dp, when { compact -> 1.dp; dock -> 4.dp; else -> 2.dp }),
+        color = if (palette.dark) Color.Black else courseTint?.let { lerp(it, Color(0xFF163664), .52f) } ?: Color(0xFF294574),
+        alpha = (if (palette.dark) .24f else if (dock) .18f else .12f) * (tint.alpha * 4).coerceAtMost(1f))
     onGloballyPositioned { origin = it.positionInRoot() }.dropShadow(shape, shadow).clip(shape)
         .border(edge, rim, shape).drawWithCache {
             val dark = palette.dark
             // Fade the sheen out at both ends so opaque cards have a uniform centre.
             val strength = minOf(1f, tint.alpha * 4, (1f - tint.alpha) * 5)
+            val dye = courseTint?.let { courseDye(it, dark, Offset.Zero, Offset(size.width, size.height)) }
+            // Reflected light gathers along the lower edge, clear of the label.
+            val reflection = if (dye == null) null else Brush.verticalGradient(
+                0f to Color.Transparent, .84f to Color.Transparent,
+                .97f to Color.White.copy(alpha = if (dark) .10f else .24f), 1f to Color.Transparent)
             val shine = Brush.linearGradient(
                 0f to Color.White.copy(alpha = if (dark) .13f else .42f),
                 .28f to Color(0xFFDAF5FF).copy(alpha = if (dark) .024f else .075f),
@@ -180,7 +210,7 @@ internal fun Modifier.liquidSurface(palette: GxzPalette, shape: Shape, dock: Boo
             val lens = (shape.createOutline(size, layoutDirection, this) as? Outline.Rounded)?.roundRect
             val radius = lens?.topLeftCornerRadius?.x ?: 0f
             val band = minOf((if (dock) 13.dp else 11.dp).toPx(), size.minDimension * .21f, radius * .82f)
-            val lip = minOf(3.dp.toPx(), band * .38f)
+            val lip = minOf((if (compact) 1.6.dp else 2.5.dp).toPx(), band * .38f)
             val effect = if (Build.VERSION.SDK_INT >= 33 && band > 0f)
                 lensShader?.effect(size, radius, band, strength) else null
             // Android 12 has no RuntimeShader. Clip the extra samples to two thin
@@ -208,8 +238,9 @@ internal fun Modifier.liquidSurface(palette: GxzPalette, shape: Shape, dock: Boo
                         if (outer != null) rimSample(outer, 3.2f)
                     }
                 }
-                drawRect(tint)
+                if (dye == null) drawRect(tint) else drawRect(dye)
                 drawRect(shine, alpha = strength)
+                if (reflection != null) drawRect(reflection)
                 if (lip > 0f) drawRoundRect(bevel, cornerRadius = CornerRadius(radius),
                     style = Stroke(lip * 2f), alpha = strength * .78f)
             }
@@ -219,8 +250,8 @@ internal fun Modifier.liquidSurface(palette: GxzPalette, shape: Shape, dock: Boo
 // Reuse the button’s own press lifecycle. Scroll cancellation, disabled state, keyboard
 // focus and hit testing stay with the original control, including inside lazy lists.
 @Composable
-internal fun glassIndication(palette: GxzPalette) =
-    if (!palette.liquidGlassEnabled || LocalReducedMotion.current || palette.glass.alpha == 0f) LocalIndication.current
+internal fun glassIndication(palette: GxzPalette, course: Boolean = false) =
+    if (!palette.liquidGlassEnabled || LocalReducedMotion.current || (!course && palette.glass.alpha == 0f)) LocalIndication.current
     else GlassIndication(palette.dark)
 
 private data class GlassIndication(val dark: Boolean) : IndicationNodeFactory {

@@ -521,6 +521,57 @@ class WallpaperTest {
         assertEquals(saved, state.preferences)
     }
 
+    @Test fun openGridShowsThePhotoAndCoursesKeepTheirTintAtFullTransparency() {
+        val day = java.time.LocalDate.of(2026, 12, 14)
+        val dates = (0L..6L).map { day.plusDays(it).toString() }
+        val identity = ScheduleIdentity("fictional-colour")
+        val courses = (0..4).map { index ->
+            ScheduleCourse("sample-$index", listOf("经济学", "工程设计", "数学", "法学", "基础英语")[index],
+                dates[if (index == 1) 0 else index], if (index == 1) listOf(5, 6) else listOf(1, 2), "A10$index")
+        }
+        val schedule = ScheduleUiState(loading = false, data = ScheduleData(identity = identity,
+            complete = SemesterSchedule(identity, ScheduleTerm("2026-2027", "1", 1, 1),
+                listOf(ScheduleWeek(1, dates, courses)), 1)))
+        val local = WallpaperState().apply {
+            image = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888).apply {
+                for (x in 0 until width) for (y in 0 until height) setPixel(x, y,
+                    if (x % 8 < 4) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+            }.asImageBitmap()
+            preferences = WallpaperPreferences(mode = WallpaperMode.PHOTO, photoName = "wallpaper.jpg", photoBlurDp = 0,
+                themeMode = AppThemeMode.LIGHT, liquidGlassEnabled = true)
+        }
+        compose.runOnUiThread { WallpaperTestActivity.scene = {
+            GongXiaoZhuTheme(local.preferences) {
+                AppBackdrop(local) {
+                    ScheduleHome(schedule, Modifier, {}, {}, {}, {}, todayProvider = { day },
+                        nowProvider = { java.time.LocalTime.of(8, 30) })
+                }
+            }
+        } }
+        compose.onNodeWithText("● 正在上课").assertIsDisplayed()
+        preview("course-photo-today")
+        compose.onNodeWithTag("schedule_mode").performClick()
+        val grid = compose.onNodeWithTag("schedule_pager")
+        val block = compose.onNodeWithTag("course_1_0_5")
+        val normal = block.captureToImage().asAndroidBitmap()
+        preview("course-photo-week")
+        // A blank strip above the weekday labels must show the unblurred photo in both modes.
+        fun assertOpenGrid() {
+            val map = grid.captureToImage().toPixelMap()
+            val samples = (map.width / 5 until map.width * 4 / 5).map { map[it, 2].red }
+            assertTrue("wallpaper range ${samples.max() - samples.min()}", samples.max() - samples.min() > .23f)
+        }
+        assertOpenGrid()
+        compose.runOnIdle { local.preferences = local.preferences.withOpacity(0) }
+        assertTrue(normal.sameAs(block.captureToImage().asAndroidBitmap()))
+        block.performClick()
+        compose.onNodeWithTag("course_details").assertIsDisplayed()
+        compose.onNodeWithText("关闭").performClick()
+        compose.runOnIdle { local.preferences = local.preferences.copy(liquidGlassEnabled = false, cardOpacityPercent = 100) }
+        assertOpenGrid()
+        assertFalse(normal.sameAs(block.captureToImage().asAndroidBitmap()))
+    }
+
     @Test fun glassDockAndHomeKeepNavigationAcrossThemes() {
         val now = java.time.LocalDateTime.of(2026, 12, 14, 10, 0)
         val identity = ScheduleIdentity("fictional-glass")
@@ -555,12 +606,16 @@ class WallpaperTest {
         compose.onNodeWithTag("metric_可用流量").assertIsDisplayed()
         preview("glass-billing")
         compose.onNodeWithText("课表").performClick().assertIsSelected()
+        compose.onNodeWithTag("agenda_course_0_1").assertIsDisplayed()
+        preview("glass-today")
         compose.onNodeWithTag("schedule_mode").performClick()
         compose.onNodeWithText("今日").assertIsDisplayed()
         preview("glass-week")
-        compose.onNodeWithTag("schedule_mode").performClick()
-        compose.onNodeWithText("我的").performClick().assertIsSelected()
         compose.runOnIdle { local.preferences = local.preferences.copy(themeMode = AppThemeMode.DARK, preset = WallpaperPreset.LAVENDER) }
+        preview("glass-week-dark")
+        compose.onNodeWithTag("schedule_mode").performClick()
+        preview("glass-today-dark")
+        compose.onNodeWithText("我的").performClick().assertIsSelected()
         compose.onNodeWithTag("my_APPEARANCE").performScrollTo().performTouchInput { click() }
         compose.runOnIdle { assertEquals(MyDestination.APPEARANCE, destination) }
         preview("glass-home-dark")

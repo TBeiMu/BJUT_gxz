@@ -14,7 +14,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,7 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -525,7 +523,7 @@ private fun CourseCards(week: ScheduleWeek, count: Int, cell: Dp, today: LocalDa
     val blocks = remember(week) { courseBlocks(week) }
     val fontScale = LocalDensity.current.fontScale
     val palette = gxz
-    val shape = RoundedCornerShape(7.dp)
+    val shape = RoundedCornerShape(if (palette.liquidGlassEnabled) 10.dp else 7.dp)
     val todayIndex = week.dates.indexOf(today.toString())
     val nowAt = if (todayIndex >= 0) nowRow(now) else null
     BoxWithConstraints(Modifier.fillMaxSize().testTag("week_courses_${week.number}")) {
@@ -569,34 +567,33 @@ private fun CourseCards(week: ScheduleWeek, count: Int, cell: Dp, today: LocalDa
                             .entrance(delayMillis = 120 + day * Motion.STAGGER + (block.first - 1) * 12, distance = 12.dp,
                                 fromScale = .9f, enabled = intro)
                             .pressScale(interaction, .93f)
-                            // Paper cards lift off the page by a hair; finished ones lie flat and grey.
-                            .then(if (over) Modifier else Modifier.shadow(1.dp, shape, ambientColor = tone.strong, spotColor = tone.strong))
-                            .clip(shape)
-                            .background(if (over) palette.ink.copy(alpha = if (palette.dark) .06f else .045f) else tone.fill)
+                            .courseSurface(palette, tone, shape, over, compact = true)
                             .drawBehind {
                                 // The class in progress fills from the top as the minutes pass.
                                 if (progress != null) {
                                     drawRect(tone.strong.copy(alpha = if (palette.dark) .22f else .16f), size = Size(size.width, size.height * progress))
-                                    // Inside the card the now line continues behind the words.
-                                    drawLine(palette.accent, Offset(0f, size.height * progress), Offset(size.width, size.height * progress), 1.5.dp.toPx())
+                                    // The time rail stops at the lens. Keep the label clear as the class advances.
+                                    if (!palette.liquidGlassEnabled) drawLine(palette.accent, Offset(0f, size.height * progress),
+                                        Offset(size.width, size.height * progress), 1.5.dp.toPx())
                                 }
                             }
                             .then(if (progress != null) Modifier.border(1.5.dp, tone.strong, shape) else Modifier)
-                            .clickable(interaction, LocalIndication.current, enabled = enabled) { onCourse(block.courses) }
+                            .clickable(interaction, glassIndication(palette, course = true), enabled = enabled) { onCourse(block.courses) }
                             .testTag("course_${week.number}_${block.day}_${block.first}")
                             .padding(start = 4.dp, end = 3.dp, top = 5.dp, bottom = 4.dp),
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(if (overlap) "重叠课" else balanceHan(course.name, perLine, titleLines),
                                 modifier = Modifier.fillMaxWidth(),
-                                color = if (over) palette.inkFaint else tone.text,
+                                color = if (over && !palette.liquidGlassEnabled) palette.inkFaint else tone.text,
                                 fontWeight = FontWeight.SemiBold, fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.sp,
                                 maxLines = titleLines, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                             if (locationLines > 0) {
                                 Spacer(Modifier.height(3.dp))
                                 Text(if (overlap) "点击查看" else course.location,
                                     modifier = Modifier.fillMaxWidth(),
-                                    color = if (over) palette.inkFaint.copy(alpha = .8f) else tone.text.copy(alpha = .55f),
+                                    color = if (palette.liquidGlassEnabled) tone.text.copy(alpha = .89f)
+                                        else if (over) palette.inkFaint.copy(alpha = .8f) else tone.text.copy(alpha = .55f),
                                     fontSize = 9.5.sp, lineHeight = 12.sp, letterSpacing = 0.sp,
                                     maxLines = locationLines, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                             }

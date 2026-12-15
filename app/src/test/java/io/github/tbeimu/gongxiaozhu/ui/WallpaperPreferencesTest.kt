@@ -95,6 +95,28 @@ class WallpaperPreferencesTest {
         }
     }
 
+    @Test fun courseGlassPreservesDistinctColoursAndLegibleLabels() {
+        for (dark in listOf(false, true)) {
+            val tones = List(10) { courseTone(it, dark) }
+            val backgrounds = WallpaperPreset.entries.flatMap { liquidLights(it, null, dark) } +
+                glassPhotoVeil(dark).compositeOver(if (dark) Color.White else Color.Black)
+            for (past in listOf(false, true)) {
+                assertEquals(10, tones.map { it.glassTint(dark, past) }.distinct().size)
+                for (tone in tones + overlapTone(dark)) {
+                    val tint = tone.glassTint(dark, past)
+                    assertTrue(tint.alpha in 0.5f..0.8f)
+                    for (wallpaper in backgrounds) {
+                        val surface = tint.copy(alpha = tint.alpha * .86f).compositeOver(wallpaper)
+                        val text = tone.text.copy(alpha = .89f).compositeOver(surface).luminance()
+                        val base = surface.luminance()
+                        val contrast = (maxOf(text, base) + .05f) / (minOf(text, base) + .05f)
+                        assertTrue("$contrast on $surface with $tint", contrast >= 4.5f)
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun liquidGlassPreferenceAndExistingOpacityRoundTripAcrossThemes() {
         for (dark in listOf(false, true)) for (opacity in listOf(0, 4, 50, 96, 100)) {
             val preferences = WallpaperPreferences(liquidGlassEnabled = true).withOpacity(opacity)

@@ -12,7 +12,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -393,7 +392,7 @@ private fun dayBlocks(schedule: DisplaySchedule, date: LocalDate): List<CourseBl
     return courseBlocks(week).filter { it.day == day }.sortedBy { it.first }
 }
 
-/** Seven days in a row; a dark tile glides to the chosen one. Dots preview each day's classes. */
+/** The selected day glides along the strip. Dots preview each day's classes. */
 @Composable
 private fun WeekStrip(dates: List<LocalDate>, selected: LocalDate, today: LocalDate, schedule: DisplaySchedule,
     toneOrder: Map<String, Int>, onSelect: (LocalDate) -> Unit) {
@@ -401,27 +400,32 @@ private fun WeekStrip(dates: List<LocalDate>, selected: LocalDate, today: LocalD
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp)) {
         val cell = maxWidth / 7
         val index = dates.indexOf(selected).coerceAtLeast(0)
-        val x by animateDpAsState(cell * index, Motion.snappy(), label = "所选日期")
+        val x = if (LocalReducedMotion.current) cell * index else
+            animateDpAsState(cell * index, Motion.snappy(), label = "所选日期").value
+        val shape = RoundedCornerShape(18.dp)
+        val glass = palette.liquidGlassEnabled
+        val selectedInk = if (glass) palette.ink else palette.onInk
         Box(Modifier.offset { IntOffset((x + 2.dp).roundToPx(), 0) }.width(cell - 4.dp).height(74.dp)
-            .clip(RoundedCornerShape(18.dp)).background(palette.ink))
+            .then(if (glass) Modifier.liquidSurface(palette, shape, dock = true, compact = true)
+                else Modifier.clip(shape).background(palette.ink)))
         Row(Modifier.fillMaxWidth()) {
             dates.forEachIndexed { day, date ->
                 val chosen = date == selected
                 val isToday = date == today
-                val ink by animateColorAsState(when { chosen -> palette.onInk; isToday -> palette.accent; else -> palette.ink },
+                val ink by animateColorAsState(when { chosen -> selectedInk; isToday -> palette.accent; else -> palette.ink },
                     tween(Motion.MEDIUM), label = "日期文字")
                 val dots = remember(schedule, date) { dayBlocks(schedule, date).take(3) }
-                Column(Modifier.weight(1f).height(74.dp).clip(RoundedCornerShape(18.dp))
+                Column(Modifier.weight(1f).height(74.dp).clip(shape)
                     .clickable(role = Role.Tab) { onSelect(date) }.testTag("agenda_day_$day"),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Text(DayNames[day], fontSize = 11.sp, lineHeight = 14.sp,
-                        color = if (chosen) palette.onInk.copy(alpha = .7f) else if (isToday) palette.accent else palette.inkFaint)
+                        color = if (chosen) selectedInk.copy(alpha = if (glass) .84f else .7f) else if (isToday) palette.accent else palette.inkFaint)
                     Text("${date.dayOfMonth}", fontSize = 17.sp, lineHeight = 22.sp, color = ink,
                         fontWeight = if (chosen || isToday) FontWeight.SemiBold else FontWeight.Medium, modifier = Modifier.padding(top = 2.dp))
                     Row(Modifier.height(10.dp).padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         dots.forEach { block ->
                             val tone = if (block.courses.size > 1) overlapTone(palette.dark) else courseTone(block.courses.first(), palette.dark, toneOrder)
-                            Box(Modifier.size(4.dp).clip(CircleShape).background(if (chosen) palette.onInk.copy(alpha = .85f) else tone.strong))
+                            Box(Modifier.size(4.dp).clip(CircleShape).background(if (chosen && !glass) palette.onInk.copy(alpha = .85f) else tone.strong))
                         }
                     }
                 }
@@ -488,15 +492,16 @@ private fun AgendaRow(block: CourseBlock, span: Pair<LocalTime, LocalTime>?, sta
         val course = block.courses.first()
         val tone = if (overlap) overlapTone(palette.dark) else courseTone(course, palette.dark, toneOrder)
         val interaction = remember { MutableInteractionSource() }
-        Column(Modifier.weight(1f).pressScale(interaction, .97f).clip(AgendaShape)
-            .background(if (past) palette.ink.copy(alpha = if (palette.dark) .06f else .045f) else tone.fill)
-            .clickable(interaction, LocalIndication.current, enabled = enabled, onClick = onClick)
+        Column(Modifier.weight(1f).pressScale(interaction, .97f)
+            .courseSurface(palette, tone, AgendaShape, past, compact = false)
+            .clickable(interaction, glassIndication(palette, course = true), enabled = enabled, onClick = onClick)
             .testTag("agenda_course_${block.day}_${block.first}")
             .padding(horizontal = if (live) 20.dp else 18.dp, vertical = if (live) 20.dp else 16.dp)) {
-            val title = if (past) palette.inkFaint else tone.text
-            val meta = if (past) palette.inkFaint else tone.text.copy(alpha = .62f)
+            val title = if (past && !palette.liquidGlassEnabled) palette.inkFaint else tone.text
+            val meta = if (palette.liquidGlassEnabled) tone.text.copy(alpha = .89f)
+                else if (past) palette.inkFaint else tone.text.copy(alpha = .62f)
             when (state) {
-                CardState.LIVE -> Tag("● 正在上课", palette.accent)
+                CardState.LIVE -> Tag("● 正在上课", if (palette.liquidGlassEnabled) tone.text else palette.accent)
                 CardState.NEXT -> span?.let {
                     val minutes = Duration.between(now, it.first).toMinutes()
                     Tag(if (minutes <= 90) "下一节 · $minutes 分钟后" else "下一节", tone.text)
@@ -518,7 +523,8 @@ private fun AgendaRow(block: CourseBlock, span: Pair<LocalTime, LocalTime>?, sta
                 val fraction by androidx.compose.animation.core.animateFloatAsState(done.toFloat() / total,
                     tween(900, easing = Motion.Decelerate), label = "课程进度")
                 Box(Modifier.padding(top = 16.dp).fillMaxWidth().height(5.dp).clip(CircleShape).background(palette.ink.copy(alpha = .08f))) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).clip(CircleShape).background(palette.ink))
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).clip(CircleShape)
+                        .background(if (palette.liquidGlassEnabled) tone.strong else palette.ink))
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     Text("已上 $done 分钟", Modifier.weight(1f), fontSize = 11.5.sp, color = meta)
