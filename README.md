@@ -39,6 +39,8 @@ v0.6.3 的[液态玻璃预览](docs/testing/液态玻璃预览与折射验证.md
 
 当前版本为 **[v0.6.3／44](https://github.com/TBeiMu/BJUT_gxz/releases/tag/v0.6.3)**，于 2026 年 12 月 15 日发布。升级后保留原有外观设置。
 
+12 月 15 日 12:37 更新了同版本安装包。开启液态玻璃后，今日和整周课表按课程着色，已结束的课程颜色变淡，个性化预览同步显示。**已安装首版 v0.6.3 请手动下载下方新版安装包**，构建号仍为 44，应用内不会提示同版本更新。
+
 - **Android 12 及以上**可在「我的 → 检查更新」升级，或[下载固定签名 APK](https://github.com/TBeiMu/BJUT_gxz/releases/download/v0.6.3/gongxiaozhu.apk) 覆盖安装。请勿卸载旧版，以保留本机资料。
 - **iOS 17 及以上**可[下载未签名 IPA](https://github.com/TBeiMu/BJUT_gxz/releases/download/v0.6.3/gongxiaozhu-ios-unsigned.ipa)，需自行签名安装。iOS 按用户要求未验证。
 
