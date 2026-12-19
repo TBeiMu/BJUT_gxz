@@ -52,7 +52,10 @@ struct RootView: View {
             }.opacity(splash ? 0 : 1)
         }
         .task { await app.start(); try? await Task.sleep(for: .milliseconds(reduceMotion ? 200 : 1600)); withAnimation(.easeOut(duration: 0.25)) { splash = false } }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { app.foreground() } else if phase == .background { app.background() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { app.sceneBecameActive() }
+            else if phase == .background { app.background() }
+        }
         .onChange(of: app.hasModal) { _, presented in if !presented { Task { await app.activateUndo() } } }
         .sheet(item: $app.accountEdit) { edit in AccountEditor(edit: edit).environment(app) }
         .sheet(item: $app.courseEdit) { context in CourseEditor(context: context).environment(app) }

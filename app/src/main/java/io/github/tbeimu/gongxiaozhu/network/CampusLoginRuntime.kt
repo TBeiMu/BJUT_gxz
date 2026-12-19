@@ -35,17 +35,20 @@ class CampusLoginRuntime private constructor(context: Context) {
     val storageBlocked = blocked.asStateFlow()
     private val wifi = MutableStateFlow<WifiObservation>(WifiObservation.Suspended)
     val connections = wifi.asStateFlow()
-    private val monitor = WifiMonitor(context)
+    private val mobileData = AndroidMobileDataMonitor(context, scope)
+    private val monitor = WifiMonitor(context) { mobileData.refresh() }
     private var monitoring: Job? = null
     private var foreground = false
     val controller = CampusLoginController(scope, CampusLogin(),
         credentials = { id -> withContext(Dispatchers.IO) { accounts.credentialsForLogin(id) } },
         startService = { id -> ContextCompat.startForegroundService(context,
             Intent(context, CampusLoginService::class.java).putExtra(CampusLoginService.TASK_ID, id)); Unit },
-        storageFailure = { blocked.value = true })
+        storageFailure = { blocked.value = true },
+        onMobileDataObservationChanged = { active -> mobileData.setActiveObservation(active) })
     val accountNames = AccountNameController(scope, accounts, { blocked.value = true }, controller::isAuthenticatedOn)
 
     init {
+        scope.launch { mobileData.state.collect(controller::mobileDataChanged) }
         scope.launch { controller.state.collect {
             connectionNotice.update(it)
             accountNames.authenticationChanged()
@@ -61,6 +64,7 @@ class CampusLoginRuntime private constructor(context: Context) {
     fun enterForeground() {
         foreground = true
         academic.enterForeground()
+        mobileData.refresh()
         if (monitoring == null) {
             controller.awaitWifiSnapshot()
             monitoring = scope.launch {
@@ -77,6 +81,12 @@ class CampusLoginRuntime private constructor(context: Context) {
         accountNames.enterForeground()
     }
 
+    fun foregroundFocusResumed() {
+        if (!foreground) return
+        mobileData.refresh()
+        controller.foregroundFocusResumed()
+    }
+
     fun leaveForeground() {
         foreground = false
         academic.leaveForeground()
@@ -89,6 +99,7 @@ class CampusLoginRuntime private constructor(context: Context) {
     private fun stopMonitoring() {
         monitoring?.cancel()
         monitoring = null
+        mobileData.stop()
         wifi.value = WifiObservation.Suspended
         connectionNotice.suspendObservation()
     }

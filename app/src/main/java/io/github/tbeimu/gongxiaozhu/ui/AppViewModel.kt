@@ -162,6 +162,7 @@ class AppViewModel(private val runtime: CampusLoginRuntime) : ViewModel() {
         billingController.enterForeground()
         runtime.scheduleImport.enterForeground()
     }
+    fun foregroundFocusResumed() = runtime.foregroundFocusResumed()
     fun leaveForeground() {
         runtime.scheduleImport.leaveForeground()
         runtime.leaveForeground(); billingController.leaveForeground()

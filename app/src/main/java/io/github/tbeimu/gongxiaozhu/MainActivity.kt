@@ -66,6 +66,16 @@ class MainActivity : ComponentActivity() {
         UpdateRuntime.get(this).repository.enterForeground()
     }
 
+    override fun onResume() {
+        super.onResume()
+        model.foregroundFocusResumed()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::model.isInitialized) model.foregroundFocusResumed()
+    }
+
     override fun onStop() {
         // Rotation retains the same foreground entry and ViewModel, so it cannot auto-retry.
         if (!isChangingConfigurations) {

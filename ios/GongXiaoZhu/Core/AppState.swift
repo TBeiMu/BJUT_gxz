@@ -10,6 +10,19 @@ enum AppTab: String, CaseIterable, Hashable {
 enum AppPage: String, Hashable { case campus, schedule, shuttle, appearance, exams, grades, update, about }
 struct AccountEdit: Identifiable { var id = UUID(); var original: CampusAccount? }
 struct ExamEdit: Identifiable { var id = UUID(); var record: ExamRecord?; var revision: Int64 }
+struct CampusMobileDataRetryContext: Sendable {
+    var generation: UInt64
+    var wifiEpoch: UInt64
+    var wifiIdentity: WifiIdentitySnapshot?
+    var accountID: String?
+    var mode: NetworkMode
+    var taskID: UUID
+    var baseline: MobileDataState
+    var retryEligible: Bool
+    var retryPending = false
+    var retryConsumed = false
+    var failureReason: CampusFailureReason?
+}
 
 @MainActor @Observable final class AppState {
     let network = NetworkMonitor()
@@ -77,6 +90,14 @@ struct ExamEdit: Identifiable { var id = UUID(); var record: ExamRecord?; var re
     @ObservationIgnored var campusTask: Task<Void, Never>?
     @ObservationIgnored var campusDeadlineTask: Task<Void, Never>?
     @ObservationIgnored var campusTransport: NetworkTransport?
+    @ObservationIgnored var campusRecoveryTransports: [NetworkTransport] = []
+    @ObservationIgnored var campusWifiReadyTask: Task<Void, Never>?
+    @ObservationIgnored var campusActiveTaskID: UUID?
+    @ObservationIgnored var campusCredentialsSubmitted = false
+    @ObservationIgnored var campusExpiredByDeadline = false
+    @ObservationIgnored var campusRetryGeneration: UInt64 = 0
+    @ObservationIgnored var campusRetryContext: CampusMobileDataRetryContext?
+    @ObservationIgnored var wasInBackground = false
     @ObservationIgnored var nameTask: Task<Void, Never>?
     @ObservationIgnored var nameTransport: NetworkTransport?
     @ObservationIgnored var importTask: Task<Void, Never>?
@@ -111,31 +132,74 @@ struct ExamEdit: Identifiable { var id = UUID(); var record: ExamRecord?; var re
         do { academic = try await academicStore.load(); academicError = nil } catch { academicError = safeMessage(error) }
         await loadCredential(); await restoreBilling()
         updates.onFinished = { [weak self] in self?.stopMonitoringIfIdle() }
-        network.onChange = { [weak self] in self?.networkChanged() }; network.start()
+        network.onWifiIdentityChange = { [weak self] in self?.wifiIdentityChanged() }
+        network.onWifiConfigChange = { [weak self] in self?.wifiConfigChanged() }
+        network.onInternetChange = { [weak self] in self?.internetChanged() }
+        network.onMobileDataChange = { [weak self] state in self?.mobileDataChanged(state) }
+        network.start()
     }
     func selectToday() { selectedWeek = display?.currentWeek() ?? min(max(selectedWeek, 1), display?.weeks.count ?? 1) }
     func setWholeWeek(_ value: Bool) { wholeWeek = value; UserDefaults.standard.set(value, forKey: "schedule.wholeWeek") }
     func foreground() {
-        guard loaded else { return }; active = true
+        guard loaded else { return }; active = true; wasInBackground = false
         automaticCampusUsed = campusRunning || campusFinishedInBackground; campusFinishedInBackground = false
         automaticBillingUsed = false; autoSuppressed = false
-        selectToday(); network.start(); runAutomatic()
+        selectToday(); network.start(); syncCampusMobileDataObservation()
+        if !evaluatePendingCampusRetry() { runAutomatic() }
+    }
+    func sceneBecameActive() {
+        guard loaded else { return }
+        if wasInBackground { foreground(); return }
+        active = true
+        syncCampusMobileDataObservation()
+        network.refreshMobileDataOnActive()
+        _ = evaluatePendingCampusRetry()
     }
     func background() {
-        active = false; invalidateUndo(); cancelName(); cancelBilling(); cancelAcademic(); updates.background()
+        active = false; wasInBackground = true; cancelCampusWifiReadyWait()
+        invalidateUndo(); cancelName(); cancelBilling(); cancelAcademic(); updates.background()
+        syncCampusMobileDataObservation()
         if !scheduleSubmitting && importSession != nil { pauseImport() }
         stopMonitoringIfIdle()
     }
     func stopMonitoringIfIdle() { if !active && !campusRunning && !scheduleBusy && !updates.downloading { network.stop() } }
-    func networkChanged() {
-        cancelCampus(); cancelName(); pauseImport(); cancelBilling(); cancelAcademic(); updates.networkChanged()
-        if active { runAutomatic() }
+    func wifiIdentityChanged() {
+        cancelCampusWifiReadyWait()
+        clearCampusRetryContext()
+        cancelCampus(byUser: false); cancelName(); cancelBilling()
+        if !network.wifiAvailable && !campusRunning {
+            campusConfirmed = false; campusNeedsChoice = false; campusMessage = "未连接 WiFi，请先连接校园 WiFi"
+        }
+        syncCampusMobileDataObservation()
+        if active && !evaluatePendingCampusRetry() { runAutomatic() }
+    }
+    func wifiConfigChanged() {
+        if network.wifiIpv4Ready {
+            cancelCampusWifiReadyWait()
+            if let ctx = campusRetryContext, ctx.wifiEpoch == network.wifiEpoch, ctx.wifiIdentity == nil, let current = network.wifiIdentity {
+                var updated = ctx; updated.wifiIdentity = current; campusRetryContext = updated
+            }
+        }
+        syncCampusMobileDataObservation()
+        if active && !evaluatePendingCampusRetry() { runAutomatic() }
+    }
+    func internetChanged() {
+        pauseImport(); cancelAcademic(); updates.networkChanged()
+        if active { updates.automaticCheck(network: network, active: active) }
     }
     func runAutomatic() {
-        guard active, network.ready else { return }
-        if !automaticCampusUsed && !autoSuppressed && accounts.settings.autoLogin && accountError == nil && network.wifiAvailable { automaticCampusUsed = true; loginCampus() }
-        if !automaticBillingUsed && tab == .billing && network.wifiAvailable && accounts.defaultAccount != nil && accountError == nil { automaticBillingUsed = true; refreshBilling() }
-        updates.automaticCheck(network: network, active: active)
+        guard active else { return }
+        if network.wifiReady && !automaticCampusUsed && !autoSuppressed && accounts.settings.autoLogin && accountError == nil && accounts.defaultAccount != nil && network.wifiAvailable {
+            if network.wifiIpv4Ready {
+                cancelCampusWifiReadyWait()
+                automaticCampusUsed = true
+                loginCampus()
+            } else {
+                scheduleCampusWifiReadyWait()
+            }
+        }
+        if network.ready && !automaticBillingUsed && tab == .billing && network.wifiAvailable && accounts.defaultAccount != nil && accountError == nil { automaticBillingUsed = true; refreshBilling() }
+        if network.ready { updates.automaticCheck(network: network, active: active) }
     }
     func offerUndo(_ receipt: UndoReceipt?) { undoTimer?.cancel(); undo = receipt; undoDeadline = nil; undoNotBefore = Date().addingTimeInterval(0.4) }
     func activateUndo() async {

@@ -9,25 +9,67 @@ import Observation
 import Security
 
 enum RoutePolicy: Sendable { case wifiOnly, internet }
+enum DefaultNetworkType: String, Sendable { case unknown, none, wifi, cellular, other }
+enum MobileDataState: Equatable, Sendable { case unknown, known(enabled: Bool) }
+
+struct WifiIdentitySnapshot: Equatable, Sendable {
+    var interfaceName: String
+    var interfaceIndex: Int
+    var ipv4Gateways: [String]
+}
+
 struct NetworkRoute: @unchecked Sendable {
     var interface: NWInterface
     var epoch: UInt64
     var cellular: Bool
+    var wifiIdentity: WifiIdentitySnapshot? = nil
+}
+
+private func ipv4GatewayStrings(_ path: NWPath) -> [String] {
+    path.gateways.compactMap { endpoint in
+        if case .hostPort(let host, _) = endpoint, case .ipv4(let addr) = host {
+            return addr.rawValue.map { String($0) }.joined(separator: ".")
+        }
+        return nil
+    }.sorted()
+}
+
+private func classifyDefaultNetwork(_ path: NWPath?) -> DefaultNetworkType {
+    guard let path, path.status == .satisfied else { return .none }
+    if path.usesInterfaceType(.other) { return .other }
+    if path.usesInterfaceType(.wifi) { return .wifi }
+    if path.usesInterfaceType(.cellular) { return .cellular }
+    return .other
 }
 
 @MainActor @Observable final class NetworkMonitor {
     private(set) var wifiAvailable = false
+    private(set) var wifiIpv4Ready = false
     private(set) var internetAvailable = false
     private(set) var ready = false
-    private(set) var epoch: UInt64 = 0
+    private(set) var wifiReady = false
+    private(set) var wifiEpoch: UInt64 = 0
+    private(set) var wifiConfigEpoch: UInt64 = 0
+    private(set) var internetEpoch: UInt64 = 0
+    private(set) var defaultNetwork: DefaultNetworkType = .unknown
+    private(set) var mobileDataState: MobileDataState = .unknown
+    private(set) var wifiIdentity: WifiIdentitySnapshot?
+    var epoch: UInt64 { internetEpoch }
     @ObservationIgnored private var wifiPath: NWPath?
     @ObservationIgnored private var internetPath: NWPath?
+    @ObservationIgnored private var cellularPath: NWPath?
     @ObservationIgnored private var monitors: [NWPathMonitor] = []
-    @ObservationIgnored var onChange: (() -> Void)?
+    @ObservationIgnored private var cellularMonitor: NWPathMonitor?
+    @ObservationIgnored private var cellularOffDebounce: Task<Void, Never>?
+    @ObservationIgnored var onWifiIdentityChange: (() -> Void)?
+    @ObservationIgnored var onWifiConfigChange: (() -> Void)?
+    @ObservationIgnored var onInternetChange: (() -> Void)?
+    @ObservationIgnored var onMobileDataChange: ((MobileDataState) -> Void)?
 
     func start() {
         guard monitors.isEmpty else { return }
         ready = false
+        wifiReady = false
         for wifi in [false, true] {
             let monitor = wifi ? NWPathMonitor(requiredInterfaceType: .wifi) : NWPathMonitor()
             monitor.pathUpdateHandler = { [weak self] path in
@@ -37,31 +79,148 @@ struct NetworkRoute: @unchecked Sendable {
             monitors.append(monitor)
         }
     }
+
+    func setMobileDataObservation(_ active: Bool) {
+        if active {
+            guard cellularMonitor == nil else {
+                if let latest = cellularPath { evaluateCellular(latest, immediate: true) }
+                return
+            }
+            let monitor = NWPathMonitor(requiredInterfaceType: .cellular)
+            monitor.pathUpdateHandler = { [weak self] path in
+                Task { @MainActor in self?.receivedCellular(path, monitor: monitor) }
+            }
+            monitor.start(queue: DispatchQueue(label: "gxz.route.cellular"))
+            cellularMonitor = monitor
+        } else {
+            cellularOffDebounce?.cancel(); cellularOffDebounce = nil
+            cellularMonitor?.cancel(); cellularMonitor = nil
+            cellularPath = nil
+        }
+    }
+
+    func refreshMobileDataOnActive() {
+        guard cellularMonitor != nil, let latest = cellularPath else { return }
+        evaluateCellular(latest, immediate: true)
+    }
+
+    private func receivedCellular(_ path: NWPath, monitor: NWPathMonitor) {
+        guard cellularMonitor === monitor else { return }
+        cellularPath = path
+        evaluateCellular(path, immediate: false)
+    }
+
+    private func evaluateCellular(_ path: NWPath, immediate: Bool) {
+        cellularOffDebounce?.cancel(); cellularOffDebounce = nil
+        if path.status == .satisfied {
+            publishMobileData(.known(enabled: true))
+            return
+        }
+        guard path.status == .unsatisfied else {
+            publishMobileData(.unknown)
+            return
+        }
+        switch path.unsatisfiedReason {
+        case .cellularDenied:
+            publishMobileData(.known(enabled: false))
+        case .notAvailable:
+            if immediate {
+                publishMobileData(.known(enabled: false))
+            } else {
+                cellularOffDebounce = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(700))
+                    guard !Task.isCancelled, let self, self.cellularMonitor != nil,
+                          let current = self.cellularPath, current.status == .unsatisfied,
+                          current.unsatisfiedReason == .notAvailable else { return }
+                    self.publishMobileData(.known(enabled: false))
+                }
+            }
+        default:
+            publishMobileData(.unknown)
+        }
+    }
+
+    private func publishMobileData(_ next: MobileDataState) {
+        guard mobileDataState != next else { return }
+        mobileDataState = next
+        onMobileDataChange?(next)
+    }
+
     private func received(_ path: NWPath, wifi: Bool) {
-        let previous = wifi ? wifiPath : internetPath
-        if wifi { wifiPath = path; wifiAvailable = path.status == .satisfied }
-        else { internetPath = path; internetAvailable = path.status == .satisfied }
-        ready = wifiPath != nil && internetPath != nil
-        // Every delivered route change invalidates leases, including changes on the same interface.
-        if previous != nil { epoch &+= 1; onChange?() }
-        else if ready { onChange?() }
+        if wifi {
+            let previousPath = wifiPath
+            let previousIdentity = wifiIdentity
+            let previousIpv4Ready = wifiIpv4Ready
+            wifiPath = path
+            let physical = !path.usesInterfaceType(.other)
+            let iface = physical ? path.availableInterfaces.first(where: { $0.type == .wifi }) : nil
+            wifiAvailable = path.status == .satisfied && iface != nil
+            wifiIpv4Ready = wifiAvailable && path.supportsIPv4
+            let nextIdentity: WifiIdentitySnapshot? = iface.flatMap { current in
+                wifiAvailable ? WifiIdentitySnapshot(interfaceName: current.name, interfaceIndex: current.index, ipv4Gateways: ipv4GatewayStrings(path)) : nil
+            }
+            wifiIdentity = nextIdentity
+            wifiReady = true
+            ready = wifiPath != nil && internetPath != nil
+            guard previousPath != nil else {
+                onWifiConfigChange?()
+                return
+            }
+            let disconnected = previousIdentity != nil && nextIdentity == nil
+            let interfaceSwitched = previousIdentity != nil && nextIdentity != nil &&
+                (previousIdentity!.interfaceName != nextIdentity!.interfaceName || previousIdentity!.interfaceIndex != nextIdentity!.interfaceIndex)
+            let gatewayReplaced = previousIdentity != nil && nextIdentity != nil &&
+                !previousIdentity!.ipv4Gateways.isEmpty && !nextIdentity!.ipv4Gateways.isEmpty &&
+                previousIdentity!.ipv4Gateways != nextIdentity!.ipv4Gateways
+            let ipv4Lost = previousIpv4Ready && !wifiIpv4Ready
+            let newlyConnected = previousIdentity == nil && nextIdentity != nil
+            if disconnected || interfaceSwitched || gatewayReplaced || ipv4Lost || newlyConnected {
+                wifiEpoch &+= 1
+                internetEpoch &+= 1
+                onWifiIdentityChange?()
+                onInternetChange?()
+            } else {
+                wifiConfigEpoch &+= 1
+                onWifiConfigChange?()
+            }
+        } else {
+            let previousPath = internetPath
+            internetPath = path
+            internetAvailable = path.status == .satisfied
+            defaultNetwork = classifyDefaultNetwork(path)
+            ready = wifiPath != nil && internetPath != nil
+            if previousPath != nil {
+                internetEpoch &+= 1
+                onInternetChange?()
+            } else if ready {
+                onInternetChange?()
+            }
+        }
     }
     func route(_ policy: RoutePolicy) throws -> NetworkRoute {
-        guard ready else { throw AppError.connection }
-        let path: NWPath?
-        if policy == .wifiOnly { path = wifiPath }
-        else { path = internetPath }
-        guard let path, path.status == .satisfied else { throw policy == .wifiOnly ? AppError.wifiRequired : AppError.connection }
+        if policy == .wifiOnly {
+            guard wifiReady, let path = wifiPath else { throw AppError.connection }
+            guard path.status == .satisfied else { throw AppError.wifiRequired }
+            guard !path.usesInterfaceType(.other) else { throw AppError.validation("请关闭 VPN 后重新操作") }
+            guard let interface = path.availableInterfaces.first(where: { $0.type == .wifi }) else { throw AppError.wifiRequired }
+            return NetworkRoute(interface: interface, epoch: wifiEpoch, cellular: false, wifiIdentity: wifiIdentity)
+        }
+        guard ready, let path = internetPath else { throw AppError.connection }
+        guard path.status == .satisfied else { throw AppError.connection }
         // A visible tunnel is not an accepted physical route. No VPN capabilities are requested.
         guard !path.usesInterfaceType(.other) else { throw AppError.validation("请关闭 VPN 后重新操作") }
-        let type: NWInterface.InterfaceType = policy == .wifiOnly || path.usesInterfaceType(.wifi) ? .wifi : .cellular
+        let type: NWInterface.InterfaceType = path.usesInterfaceType(.wifi) ? .wifi : .cellular
         guard let interface = path.availableInterfaces.first(where: { $0.type == type }) else { throw AppError.connection }
-        return NetworkRoute(interface: interface, epoch: epoch, cellular: type == .cellular)
+        return NetworkRoute(interface: interface, epoch: internetEpoch, cellular: type == .cellular)
     }
     func stop() {
         monitors.forEach { $0.cancel() }; monitors.removeAll()
-        wifiPath = nil; internetPath = nil; wifiAvailable = false; internetAvailable = false; ready = false
-        epoch &+= 1
+        setMobileDataObservation(false)
+        wifiPath = nil; internetPath = nil; wifiIdentity = nil
+        wifiAvailable = false; wifiIpv4Ready = false; internetAvailable = false; ready = false; wifiReady = false
+        defaultNetwork = .unknown
+        wifiEpoch &+= 1
+        internetEpoch &+= 1
     }
 }
 
@@ -256,7 +415,7 @@ final class NetworkTransport: @unchecked Sendable {
                 .configureNWParameters { [route] parameters in
                     parameters.requiredInterface = route.interface
                     parameters.requiredInterfaceType = route.cellular ? .cellular : .wifi
-                    parameters.prohibitedInterfaceTypes = [.other, .loopback]
+                    parameters.prohibitedInterfaceTypes = route.cellular ? [.other, .loopback] : [.cellular, .other, .loopback]
                     parameters.multipathServiceType = .disabled
                     parameters.includePeerToPeer = false
                     if ipv4, let options = parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options { options.version = .v4 }

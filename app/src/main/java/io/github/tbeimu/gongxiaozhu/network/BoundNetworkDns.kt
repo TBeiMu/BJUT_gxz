@@ -41,8 +41,9 @@ internal class BoundNetworkDns(
     }
 
     companion object {
-        fun onNetwork(network: Network): BoundNetworkDns = BoundNetworkDns { host, signal, callback ->
-            DnsResolver.getInstance().query(network, host, DnsResolver.FLAG_EMPTY,
+        fun onNetwork(network: Network, noCache: Boolean = false): BoundNetworkDns = BoundNetworkDns { host, signal, callback ->
+            val flags = if (noCache) DnsResolver.FLAG_NO_CACHE_LOOKUP else DnsResolver.FLAG_EMPTY
+            DnsResolver.getInstance().query(network, host, flags,
                 Executor { it.run() }, signal, callback)
         }
     }

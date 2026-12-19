@@ -19,7 +19,7 @@ v0.6.3 的[整周课表](docs/testing/整周课表布局验证.md)已收紧两�
 
 ## 校园网与资费
 
-- **校园网登录**　支持学校公共 Wi-Fi 和宿舍 Wi-Fi。多个账号可在本机加密保存，选好默认账号并开启自动登录后，连上校园 Wi-Fi 再打开 App 即可发起认证。
+- **校园网登录**　支持学校公共 Wi-Fi 和宿舍 Wi-Fi。多个账号可在本机加密保存，选好默认账号并开启自动登录后，保持移动数据开启并连上校园 Wi-Fi 打开 App 即可通过当前实体 Wi-Fi 发起认证；若因设备网络策略认证失败，手动关闭移动数据后无需重进应用会自动补试一次。
 - **流量与余额**　查看已用流量、可用流量、账户余额和消费保护。断开 Wi-Fi 后，仍可查看最近一次成功查询的结果。
 - **在线设备**　查看各台设备的登录时间、在线时长和使用流量。需要让某台设备下线时，选中该设备并确认即可。
 
@@ -37,11 +37,9 @@ v0.6.3 的[液态玻璃预览](docs/testing/液态玻璃预览与折射验证.md
 
 ## 安装与版本
 
-当前版本为 **[v0.6.4／45](https://github.com/TBeiMu/BJUT_gxz/releases/tag/v0.6.4)**。本版优化校车页面、校园网认证时限、个性化保存和照片导入，并改善读屏、大字号和减少动态效果支持。校园网认证与联网复核共用 15 秒工作窗口，另预留最多 8 秒清理请求。
+当前版本为 **[v0.6.5／46](https://github.com/TBeiMu/BJUT_gxz/releases/tag/v0.6.5)**。本版重点优化移动数据与校园 Wi-Fi 共存时的认证稳定性，区分实体 Wi-Fi 切换与 DNS／路由／默认网络变化，增加 Wi-Fi IPv4 就绪等待、凭据前单次受控恢复及关闭移动数据后的单次自动补试，并包含双端照片导入取消隔离修复。
 
-- **Android 12 及以上**可在「我的 → 检查更新」升级，或[下载固定签名 APK](https://github.com/TBeiMu/BJUT_gxz/releases/download/v0.6.4/gongxiaozhu.apk) 覆盖安装。此次为 v0.6.4／45 同版本修订，已安装本版的用户须手动覆盖安装；请勿卸载，以保留本机资料。
-- **iOS 17 及以上**可[下载未签名 IPA](https://github.com/TBeiMu/BJUT_gxz/releases/download/v0.6.4/gongxiaozhu-ios-unsigned.ipa)，需自行签名安装。此次为同版本更新；iOS 按用户要求未验证。
+- **Android 12 及以上**可在「我的 → 检查更新」升级，或[下载固定签名 APK](https://github.com/TBeiMu/BJUT_gxz/releases/download/v0.6.5/gongxiaozhu.apk) 覆盖安装。升级会保留本机资料。
+- **iOS 17 及以上**可[下载未签名 IPA](https://github.com/TBeiMu/BJUT_gxz/releases/download/v0.6.5/gongxiaozhu-ios-unsigned.ipa)，需自行签名安装。iOS 按用户要求未验证。
 
-Android 自动化检查、构建及公开附件核对见 [v0.6.4 验证记录](docs/testing/v0.6.4验证.md)。本版未执行设备端界面测试、覆盖安装或真实校园网络登录；实体手机及校园网络走查由用户进行。
-
-后续源码修复进一步隔离照片选择与离页后的导入结果，尚未发布，仍为 0.6.4／45。工作区整理和本轮检查见 [工作区任务收尾记录](docs/testing/工作区任务收尾验证.md)。
+Android 自动化检查、构建及公开附件核对见 [v0.6.5 验证记录](docs/testing/v0.6.5验证.md)。本版未执行实体设备或真实校园网络登录；真机与校园网络走查由用户进行。

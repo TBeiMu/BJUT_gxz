@@ -125,7 +125,7 @@ private final class DownloadSink: @unchecked Sendable {
     func consent(network: NetworkMonitor) {
         cellularConfirmation = false
         defer { pendingRoute = nil; pendingUpdate = nil }
-        guard let route = pendingRoute, let next = pendingUpdate, route.epoch == network.epoch, update == next else { status = "网络已变化，请重新确认流量下载"; return }
+        guard let route = pendingRoute, let next = pendingUpdate, route.epoch == network.internetEpoch, update == next else { status = "网络已变化，请重新确认流量下载"; return }
         startDownload(next, route: route)
     }
     func startDownload(_ next: IOSUpdate, route: NetworkRoute) {

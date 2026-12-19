@@ -3,8 +3,10 @@ package io.github.tbeimu.gongxiaozhu.network
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.nio.charset.Charset
+import java.net.NoRouteToHostException
 import java.net.Proxy
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -53,7 +55,44 @@ enum class PortalProblem(val hint: String) {
     UNCONFIRMED("认证已提交，但状态未确认，请稍后手动重试检查状态"),
 }
 
-class PortalException(val problem: PortalProblem) : Exception(problem.hint)
+enum class LoginFailureReason(val retryableOnMobileDataOff: Boolean) {
+    CONNECTION(true),
+    NETWORK_UNREACHABLE(true),
+    DNS_FAILURE(true),
+    TIMED_OUT(true),
+    VERIFICATION_TIMED_OUT(true),
+    UNCONFIRMED(true),
+    REJECTED(false),
+    ACCOUNT_RESTRICTED(false),
+    MANUAL_ACTION_REQUIRED(false),
+    NEEDS_CHOICE(false),
+    REDIRECT(false),
+    RESPONSE(false),
+    NO_ACCOUNT(false),
+    STORAGE_UNAVAILABLE(false),
+    CANCELLED(false),
+    DEVICE_OFFLINE(false),
+    WIFI_CHANGED(false),
+}
+
+internal fun PortalProblem.toFailureReason(): LoginFailureReason = when (this) {
+    PortalProblem.CONNECTION -> LoginFailureReason.CONNECTION
+    PortalProblem.TIMED_OUT -> LoginFailureReason.TIMED_OUT
+    PortalProblem.RESPONSE -> LoginFailureReason.RESPONSE
+    PortalProblem.REDIRECT -> LoginFailureReason.REDIRECT
+    PortalProblem.REJECTED -> LoginFailureReason.REJECTED
+    PortalProblem.UNCONFIRMED -> LoginFailureReason.UNCONFIRMED
+}
+
+internal fun LoginFailureReason.isTransientNetworkFailure(): Boolean = when (this) {
+    LoginFailureReason.CONNECTION, LoginFailureReason.NETWORK_UNREACHABLE, LoginFailureReason.DNS_FAILURE -> true
+    else -> false
+}
+
+class PortalException(
+    val problem: PortalProblem,
+    val failureReason: LoginFailureReason = problem.toFailureReason(),
+) : Exception(problem.hint)
 
 internal fun portalClientBuilder() = OkHttpClient.Builder()
     .proxy(Proxy.NO_PROXY)
@@ -180,10 +219,20 @@ class HttpPortalTransport(private val calls: Call.Factory, private val ipv4Calls
         }
     }
 
-    private fun IOException.toPortalException(call: Call): PortalException = PortalException(
-        if (this is SocketTimeoutException || (this is InterruptedIOException && call.isCanceled())) {
-            PortalProblem.TIMED_OUT
-        } else PortalProblem.CONNECTION)
+    private fun IOException.toPortalException(call: Call): PortalException = when {
+        this is SocketTimeoutException || (this is InterruptedIOException && call.isCanceled()) ->
+            PortalException(PortalProblem.TIMED_OUT, LoginFailureReason.TIMED_OUT)
+        this is UnknownHostException ->
+            PortalException(PortalProblem.CONNECTION, LoginFailureReason.DNS_FAILURE)
+        this is NoRouteToHostException ->
+            PortalException(PortalProblem.CONNECTION, LoginFailureReason.NETWORK_UNREACHABLE)
+        else -> {
+            val lower = message?.lowercase().orEmpty()
+            val reason = if ("unreachable" in lower || "enetunreach" in lower || "ehostunreach" in lower)
+                LoginFailureReason.NETWORK_UNREACHABLE else LoginFailureReason.CONNECTION
+            PortalException(PortalProblem.CONNECTION, reason)
+        }
+    }
 
     private companion object {
         const val MAX_BODY = 128L * 1024
