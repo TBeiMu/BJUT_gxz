@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -55,6 +56,9 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 internal fun WallpaperSettingsPanel(wallpaper: WallpaperState) {
+    DisposableEffect(wallpaper) {
+        onDispose { wallpaper.cancelPhotoImport() }
+    }
     Column(Modifier.fillMaxWidth().testTag("appearance_panel"),
         verticalArrangement = Arrangement.spacedBy(24.dp)) {
         AppearanceHero(wallpaper)

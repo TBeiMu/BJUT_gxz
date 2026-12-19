@@ -2,6 +2,7 @@ package io.github.tbeimu.gongxiaozhu.ui
 
 import android.app.WallpaperManager
 import android.app.WallpaperColors
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withStateAtLeast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -58,6 +60,7 @@ internal class WallpaperState {
     var busy by mutableStateOf(false)
     var message by mutableStateOf<String?>(null)
     var choose: () -> Unit = {}
+    var cancelPhotoImport: () -> Unit = {}
     var clear: () -> Unit = {}
     var selectMode: (WallpaperMode) -> Unit = {}
     var selectPreset: (WallpaperPreset) -> Unit = {}
@@ -76,16 +79,55 @@ internal class WallpaperState {
     }
 }
 
+private data class PendingWallpaperPhoto(val uri: Uri, val request: WallpaperImportRequest)
+
 @Composable
 internal fun rememberWallpaper(): WallpaperState {
     val context = LocalContext.current.applicationContext
+    val owner = LocalLifecycleOwner.current
     val store = remember(context) { WallpaperStore(context) }
     val state = remember { WallpaperState().apply { busy = true } }
     val scope = rememberCoroutineScope()
     var saved by remember { mutableStateOf(WallpaperPreferences()) }
     var operation by remember { mutableStateOf(0) }
     var loaded by remember { mutableStateOf(false) }
-    var pendingPhoto by remember { mutableStateOf<Uri?>(null) }
+    var pendingPhoto by remember { mutableStateOf<PendingWallpaperPhoto?>(null) }
+    var pickerWaiting by remember { mutableStateOf(false) }
+    var photoResultAllowed by remember { mutableStateOf(true) }
+
+    fun cancelPhotoImport() {
+        photoResultAllowed = false
+        val pending = pendingPhoto
+        pending?.request?.cancel()
+        val committed = pending?.request?.committedPreferences
+        if (pending != null || pickerWaiting) {
+            if (loaded) operation++
+            pendingPhoto = null
+            pickerWaiting = false
+            state.busy = !loaded
+            if (committed != null) {
+                // A completed atomic commit wins a concurrent page exit. Keep its pointer even
+                // when the cancelled IO continuation never delivers the image to the UI.
+                saved = committed
+                state.preferences = committed
+                state.busy = true
+                val token = operation
+                scope.launch {
+                    var restored: Bitmap? = null
+                    try {
+                        owner.lifecycle.withStateAtLeast(Lifecycle.State.STARTED) {}
+                        withContext(Dispatchers.IO) { store.loadImage(committed).also { restored = it } }
+                        if (token == operation) {
+                            state.image = restored?.asImageBitmap()
+                            restored = null
+                        }
+                    } catch (error: CancellationException) { throw error }
+                    catch (_: Exception) { if (token == operation) state.image = null }
+                    finally { restored?.recycle(); if (token == operation) state.busy = false }
+                }
+            }
+        }
+    }
 
     fun commit(next: WallpaperPreferences) {
         if (state.busy) return
@@ -102,33 +144,54 @@ internal fun rememberWallpaper(): WallpaperState {
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri == null) state.busy = !loaded
-        else { state.busy = true; pendingPhoto = uri }
+        if (photoResultAllowed) {
+            pendingPhoto?.request?.cancel()
+            if (loaded) operation++
+            pickerWaiting = false
+            pendingPhoto = uri?.let { PendingWallpaperPhoto(it, WallpaperImportRequest()) }
+            state.busy = !loaded || pendingPhoto != null
+        }
     }
     // Restored picker results may arrive before the first read after Activity recreation.
     // Finish that read first, then import using its snapshot; initialization never supersedes it.
     LaunchedEffect(pendingPhoto, loaded) {
-        val uri = pendingPhoto
-        if (!loaded || uri == null) return@LaunchedEffect
+        val pending = pendingPhoto
+        if (!loaded || pending == null) return@LaunchedEffect
         val token = ++operation
         state.busy = true
+        var importedBitmap: Bitmap? = null
         try {
-            val (preferences, bitmap) = withContext(Dispatchers.IO) { store.importPhoto(uri, saved) }
-            if (token == operation) {
+            owner.lifecycle.withStateAtLeast(Lifecycle.State.STARTED) {}
+            pending.request.ensureActive()
+            val (preferences, bitmap) = withContext(Dispatchers.IO) {
+                store.importPhoto(pending.uri, saved, pending.request).also { importedBitmap = it.second }
+            }
+            if (token == operation && pendingPhoto == pending) {
                 saved = preferences; state.preferences = preferences
                 state.image = bitmap.asImageBitmap(); state.message = null
+                importedBitmap = null
             }
-        } catch (error: CancellationException) { throw error }
+        } catch (error: CancellationException) { pending.request.cancel(); throw error }
         catch (_: Exception) { if (token == operation) state.message = "图片无法读取或保存，已保留原背景" }
-        finally { if (token == operation) { pendingPhoto = null; state.busy = false } }
+        finally {
+            importedBitmap?.recycle()
+            if (token == operation) { pendingPhoto = null; state.busy = false }
+        }
     }
     state.choose = {
         if (!state.busy) {
+            photoResultAllowed = true
+            pickerWaiting = true
             state.busy = true
+            state.message = null
             try { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-            catch (_: Exception) { state.busy = false; state.message = "暂时无法打开照片选择器" }
+            catch (_: Exception) {
+                photoResultAllowed = false; pickerWaiting = false
+                state.busy = false; state.message = "暂时无法打开照片选择器"
+            }
         }
     }
+    state.cancelPhotoImport = ::cancelPhotoImport
     state.clear = { commit(saved.restoredDefault()) }
     state.selectMode = { mode ->
         if (mode == WallpaperMode.PHOTO && state.image == null) state.choose()
@@ -155,6 +218,17 @@ internal fun rememberWallpaper(): WallpaperState {
         } catch (error: CancellationException) { throw error }
         catch (_: Exception) { if (token == operation) state.message = "背景设置无法读取，暂时显示默认背景；可重新选择" }
         finally { if (token == operation) { loaded = true; state.busy = pendingPhoto != null } }
+    }
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            // Opening the system picker also stops the Activity; only cancel an actual import.
+            if (event == Lifecycle.Event.ON_STOP && pendingPhoto != null) cancelPhotoImport()
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            cancelPhotoImport()
+        }
     }
     ObserveWallpaperColors(state)
     return state

@@ -34,28 +34,35 @@ internal class WallpaperStore(context: Context) {
         catch (error: Exception) { settings.failWrite(output); throw error }
     }
 
-    fun importPhoto(uri: Uri, previous: WallpaperPreferences): Pair<WallpaperPreferences, Bitmap> = synchronized(ioLock) {
+    fun importPhoto(uri: Uri, previous: WallpaperPreferences,
+        request: WallpaperImportRequest = WallpaperImportRequest()): Pair<WallpaperPreferences, Bitmap> = synchronized(ioLock) {
+        request.ensureActive()
         previous.validate()
         // The picker can return after Activity recreation. Read the committed pointer under the
         // shared lock rather than using the new Activity's not-yet-loaded snapshot.
         val current = try { loadPreferences() } catch (_: Exception) { previous }
-        val bitmap = resolver.openInputStream(uri)?.use { decode(it.readBounded(MAX_IMAGE_BYTES)) }
+        request.ensureActive()
+        val bytes = resolver.openInputStream(uri)?.use { it.readBounded(MAX_IMAGE_BYTES) }
             ?: error("无法打开图片")
+        request.ensureActive()
+        val bitmap = decode(bytes)
         val name = "wallpaper-${UUID.randomUUID()}.jpg"
         val destination = AtomicFile(File(directory, name))
+        val next = current.copy(mode = WallpaperMode.PHOTO, photoBlurDp = 12, photoName = name)
         try {
+            request.ensureActive()
             val output = destination.startWrite()
             try {
                 check(bitmap.compress(Bitmap.CompressFormat.JPEG, 88, output))
+                request.ensureActive()
                 destination.finishWrite(output)
             } catch (error: Exception) { destination.failWrite(output); throw error }
-            val next = current.copy(mode = WallpaperMode.PHOTO, photoBlurDp = 12, photoName = name)
-            save(next)
-            current.photoName?.takeIf { it != name }?.let { File(directory, it).delete() }
-            next to bitmap
+            request.commitPreferences(next) { save(next) }
         } catch (error: Exception) {
             destination.delete(); bitmap.recycle(); throw error
         }
+        current.photoName?.takeIf { it != name }?.let { File(directory, it).delete() }
+        next to bitmap
     }
 
     // Restoring the UI default uses save(), retaining the photo.

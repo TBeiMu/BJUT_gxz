@@ -42,4 +42,6 @@ v0.6.3 的[液态玻璃预览](docs/testing/液态玻璃预览与折射验证.md
 - **Android 12 及以上**可在「我的 → 检查更新」升级，或[下载固定签名 APK](https://github.com/TBeiMu/BJUT_gxz/releases/download/v0.6.4/gongxiaozhu.apk) 覆盖安装。此次为 v0.6.4／45 同版本修订，已安装本版的用户须手动覆盖安装；请勿卸载，以保留本机资料。
 - **iOS 17 及以上**可[下载未签名 IPA](https://github.com/TBeiMu/BJUT_gxz/releases/download/v0.6.4/gongxiaozhu-ios-unsigned.ipa)，需自行签名安装。此次为同版本更新；iOS 按用户要求未验证。
 
-Android 自动化检查与覆盖安装结果见 [v0.6.4 验证记录](docs/testing/v0.6.4验证.md)。本机真实校园网络及实体手机走查由用户进行。
+Android 自动化检查、构建及公开附件核对见 [v0.6.4 验证记录](docs/testing/v0.6.4验证.md)。本版未执行设备端界面测试、覆盖安装或真实校园网络登录；实体手机及校园网络走查由用户进行。
+
+后续源码修复进一步隔离照片选择与离页后的导入结果，尚未发布，仍为 0.6.4／45。工作区整理和本轮检查见 [工作区任务收尾记录](docs/testing/工作区任务收尾验证.md)。

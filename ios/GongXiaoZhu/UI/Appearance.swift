@@ -46,7 +46,7 @@ private enum WallpaperPreparationError: Error {
 @MainActor @Observable final class AppearanceStore {
     @ObservationIgnored private var editingTransparency = false
     @ObservationIgnored private var photoImportID: UUID?
-    @ObservationIgnored private var photoImportTask: Task<PreparedWallpaper, Error>?
+    @ObservationIgnored private var photoImportTask: Task<Void, Never>?
     var preferences = AppearancePreferences() { didSet { if !editingTransparency { persistPreferences() } } }
     var photo: UIImage?
     var error: String?
@@ -88,20 +88,34 @@ private enum WallpaperPreparationError: Error {
         editingTransparency = editing
         if !editing { persistPreferences() }
     }
-    func importPhoto(_ data: Data) async {
+    func cancelPhotoImport() {
+        photoImportID = nil
         photoImportTask?.cancel()
+        photoImportTask = nil
+    }
+    func selectPhoto(_ item: PhotosPickerItem?) {
+        cancelPhotoImport()
+        guard let item else { return }
         let requestID = UUID()
         photoImportID = requestID
         error = nil
+        photoImportTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.photoImportID == requestID {
+                    self.photoImportTask = nil
+                    self.photoImportID = nil
+                }
+            }
+            guard let data = try? await item.loadTransferable(type: Data.self),
+                  self.photoImportID == requestID, !Task.isCancelled else { return }
+            await self.importPhoto(data, requestID: requestID)
+        }
+    }
+    private func importPhoto(_ data: Data, requestID: UUID) async {
+        guard photoImportID == requestID, !Task.isCancelled else { return }
         let worker = Task.detached(priority: .userInitiated) {
             try Self.preparePhoto(data)
-        }
-        photoImportTask = worker
-        defer {
-            if photoImportID == requestID {
-                photoImportTask = nil
-                photoImportID = nil
-            }
         }
         let prepared: PreparedWallpaper
         do {
@@ -113,15 +127,15 @@ private enum WallpaperPreparationError: Error {
         } catch is CancellationError {
             return
         } catch WallpaperPreparationError.invalidImage {
-            guard photoImportID == requestID else { return }
+            guard photoImportID == requestID, !Task.isCancelled else { return }
             self.error = "图片无法读取或文件过大"
             return
         } catch WallpaperPreparationError.encodingFailed {
-            guard photoImportID == requestID else { return }
+            guard photoImportID == requestID, !Task.isCancelled else { return }
             self.error = "图片保存失败"
             return
         } catch {
-            guard photoImportID == requestID else { return }
+            guard photoImportID == requestID, !Task.isCancelled else { return }
             self.error = "图片保存失败"
             return
         }
@@ -134,6 +148,7 @@ private enum WallpaperPreparationError: Error {
             updated.mode = "photo"
             preferences = updated
         } catch {
+            guard photoImportID == requestID, !Task.isCancelled else { return }
             self.error = "图片未能保存，原背景已保留"
         }
     }
@@ -162,6 +177,7 @@ private enum WallpaperPreparationError: Error {
         }
         CGImageDestinationAddImage(destination, thumbnail, [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw WallpaperPreparationError.encodingFailed }
+        try Task.checkCancellation()
 
         let input = CIImage(cgImage: thumbnail)
         let filter = CIFilter.areaAverage()
@@ -171,6 +187,7 @@ private enum WallpaperPreparationError: Error {
         var pixel = [UInt8](repeating: 0, count: 4)
         CIContext(options: [.workingColorSpace: NSNull()]).render(output, toBitmap: &pixel, rowBytes: 4,
             bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        try Task.checkCancellation()
         return PreparedWallpaper(image: UIImage(cgImage: thumbnail), jpegData: encoded as Data,
             averageColor: pixel.prefix(3).map { Double($0) / 255 })
     }
@@ -603,9 +620,10 @@ struct AppearancePage: View {
     @Environment(AppState.self) var app
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var scenePhase
     @State private var photoItem: PhotosPickerItem?
     @State private var photoPicker = false
-    @State private var photoLoadID = UUID()
+    @State private var appearanceTab: AppTab?
     var body: some View {
         @Bindable var appearance = app.appearance
         ScrollView {
@@ -681,7 +699,7 @@ struct AppearancePage: View {
                                 }
                             }
                         }
-                        Button { photoPicker = true } label: { Label("选择图片", systemImage: "photo") }.buttonStyle(.bordered)
+                        Button { appearance.cancelPhotoImport(); photoItem = nil; photoPicker = true } label: { Label("选择图片", systemImage: "photo") }.buttonStyle(.bordered)
                         if appearance.photo != nil {
                             if appearance.preferences.liquidGlassEnabled {
                                 GlassChoices(selection: $appearance.preferences.mode, options: [("photo", "自选图片"), ("color", "图片主色"), ("preset", "颜色背景")])
@@ -717,19 +735,22 @@ struct AppearancePage: View {
             }.padding(20).frame(maxWidth: 760)
         }.navigationTitle("个性化")
             .photosPicker(isPresented: $photoPicker, selection: $photoItem, matching: .images)
+            .onAppear { appearanceTab = app.tab }
             .onChange(of: photoPicker || appearance.error != nil) { _, value in app.modal("photo-picker", value) }.onDisappear {
                 app.modal("photo-picker", false)
                 appearance.setTransparencyEditing(false)
-                photoLoadID = UUID()
+                appearanceTab = nil
+                appearance.cancelPhotoImport()
             }
             .onChange(of: photoItem) { _, item in
-                let requestID = UUID()
-                photoLoadID = requestID
-                Task {
-                    guard let item, let data = try? await item.loadTransferable(type: Data.self),
-                          photoLoadID == requestID else { return }
-                    await appearance.importPhoto(data)
-                }
+                if appearanceTab == nil || appearanceTab != app.tab || scenePhase == .background { appearance.cancelPhotoImport() }
+                else { appearance.selectPhoto(item) }
+            }
+            .onChange(of: app.tab) { _, tab in
+                if appearanceTab != tab { appearance.cancelPhotoImport() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { appearance.cancelPhotoImport() }
             }
             .alert("图片未保存", isPresented: Binding(get: { appearance.error != nil }, set: { if !$0 { appearance.error = nil } })) { Button("知道了") { appearance.error = nil } } message: { Text(appearance.error ?? "") }
     }
