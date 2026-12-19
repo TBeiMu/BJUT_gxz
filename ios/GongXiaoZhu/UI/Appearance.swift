@@ -114,15 +114,15 @@ private enum WallpaperPreparationError: Error {
             return
         } catch WallpaperPreparationError.invalidImage {
             guard photoImportID == requestID else { return }
-            error = "图片无法读取或文件过大"
+            self.error = "图片无法读取或文件过大"
             return
         } catch WallpaperPreparationError.encodingFailed {
             guard photoImportID == requestID else { return }
-            error = "图片保存失败"
+            self.error = "图片保存失败"
             return
         } catch {
             guard photoImportID == requestID else { return }
-            error = "图片保存失败"
+            self.error = "图片保存失败"
             return
         }
         guard photoImportID == requestID, !Task.isCancelled else { return }
