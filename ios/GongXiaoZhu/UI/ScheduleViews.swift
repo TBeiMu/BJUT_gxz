@@ -38,7 +38,10 @@ struct ScheduleHome: View {
                 }.padding(20) }
             }
             HStack {
-                if app.display != nil { Button("返回本周") { withAnimation(.easeOut(duration: 0.22)) { app.selectToday() } }.buttonStyle(.bordered) }
+                if app.display != nil { Button("返回本周") {
+                    if reduceMotion { app.selectToday() }
+                    else { withAnimation(.easeOut(duration: 0.22)) { app.selectToday() } }
+                }.buttonStyle(.bordered) }
                 Spacer()
                 Button { app.setWholeWeek(!app.wholeWeek) } label: {
                     Label(app.wholeWeek ? "今日" : "整周", systemImage: app.wholeWeek ? "list.bullet" : "rectangle.split.3x3")

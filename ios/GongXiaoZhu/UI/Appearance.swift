@@ -605,6 +605,7 @@ struct AppearancePage: View {
     @Environment(\.colorScheme) private var scheme
     @State private var photoItem: PhotosPickerItem?
     @State private var photoPicker = false
+    @State private var photoLoadID = UUID()
     var body: some View {
         @Bindable var appearance = app.appearance
         ScrollView {
@@ -716,8 +717,20 @@ struct AppearancePage: View {
             }.padding(20).frame(maxWidth: 760)
         }.navigationTitle("个性化")
             .photosPicker(isPresented: $photoPicker, selection: $photoItem, matching: .images)
-            .onChange(of: photoPicker || appearance.error != nil) { _, value in app.modal("photo-picker", value) }.onDisappear { app.modal("photo-picker", false); appearance.setTransparencyEditing(false) }
-            .onChange(of: photoItem) { _, item in Task { if let data = try? await item?.loadTransferable(type: Data.self) { await appearance.importPhoto(data) } } }
+            .onChange(of: photoPicker || appearance.error != nil) { _, value in app.modal("photo-picker", value) }.onDisappear {
+                app.modal("photo-picker", false)
+                appearance.setTransparencyEditing(false)
+                photoLoadID = UUID()
+            }
+            .onChange(of: photoItem) { _, item in
+                let requestID = UUID()
+                photoLoadID = requestID
+                Task {
+                    guard let item, let data = try? await item.loadTransferable(type: Data.self),
+                          photoLoadID == requestID else { return }
+                    await appearance.importPhoto(data)
+                }
+            }
             .alert("图片未保存", isPresented: Binding(get: { appearance.error != nil }, set: { if !$0 { appearance.error = nil } })) { Button("知道了") { appearance.error = nil } } message: { Text(appearance.error ?? "") }
     }
 }
