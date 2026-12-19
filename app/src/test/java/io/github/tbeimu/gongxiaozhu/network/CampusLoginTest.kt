@@ -211,12 +211,12 @@ class CampusLoginTest {
         val transport = object : PortalTransport {
             override suspend fun execute(request: PortalRequest): String = when (request.endpoint) {
                 PortalEndpoint.DORM_STATUS -> offline
-                PortalEndpoint.DORM_LOGIN -> { delay(59_000); throw PortalException(PortalProblem.TIMED_OUT) }
+                PortalEndpoint.DORM_LOGIN -> { delay(10_000); throw PortalException(PortalProblem.TIMED_OUT) }
                 else -> error("Unexpected request")
             }
             override suspend fun hasIpv4Internet(onConfirmed: () -> Unit): Boolean {
                 if (++checks == 1) return false
-                delay(LOGIN_WORK_TIMEOUT_MS - 60_000L)
+                delay(LOGIN_WORK_TIMEOUT_MS - 10_000L - 1_000L)
                 onConfirmed()
                 return true
             }
@@ -240,7 +240,7 @@ class CampusLoginTest {
         val transport = object : PortalTransport {
             override suspend fun execute(request: PortalRequest): String = when (request.endpoint) {
                 PortalEndpoint.DORM_STATUS -> offline
-                PortalEndpoint.DORM_LOGIN -> { delay(59_000); throw PortalException(PortalProblem.TIMED_OUT) }
+                PortalEndpoint.DORM_LOGIN -> { delay(10_000); throw PortalException(PortalProblem.TIMED_OUT) }
                 else -> error("Unexpected request")
             }
             override suspend fun hasIpv4Internet(onConfirmed: () -> Unit): Boolean {

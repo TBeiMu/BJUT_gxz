@@ -34,6 +34,21 @@ class CampusLoginControllerTest {
         }
     }
 
+    @Test fun deadlineUsesFifteenSecondWorkWindowAndEightSecondCleanupBudget() = runTest {
+        val clock = MonotonicClock { testScheduler.currentTime }
+        val deadline = CampusLoginDeadline.start(clock)
+
+        assertEquals(15_000L, deadline.remainingWorkMillis(Long.MAX_VALUE))
+        assertEquals(23_000L, deadline.remainingTaskMillis())
+
+        advanceTimeBy(15_000L)
+        assertEquals(0L, deadline.remainingWorkMillis(Long.MAX_VALUE))
+        assertEquals(8_000L, deadline.remainingTaskMillis())
+
+        advanceTimeBy(8_000L)
+        assertEquals(0L, deadline.remainingTaskMillis())
+    }
+
     @Test fun waitsForWifiAndServiceBeforeMakingAnyRequests() = runTest {
         var calls = 0
         val f = Fixture(backgroundScope, CampusAuthenticator { _, _, _, _ -> calls++; LoginResult("完成") })

@@ -6,15 +6,26 @@ extension AppState {
         do {
             let route = try network.route(.wifiOnly); let transport = NetworkTransport(route: route)
             let accountID = accounts.defaultAccountID; let mode = accounts.settings.networkMode; let repository = accountStore
+            let deadline = CampusAuthenticationDeadline()
             campusTransport = transport; campusRunning = true; campusConfirmed = false; campusNeedsChoice = false
             campusMessage = "正在检查校园认证状态…"
             WorkLifetime.shared.begin("campus", title: "校园网认证") { [weak self] in self?.expireCampus(transport: transport) }
+            campusDeadlineTask = Task { [weak self] in
+                let remaining = deadline.workRemaining
+                if remaining > 0 { try? await Task.sleep(for: .seconds(remaining)) }
+                guard !Task.isCancelled else { return }
+                self?.expireCampus(transport: transport)
+            }
             campusTask = Task {
-                let result = await CampusAuthentication.login(transport: transport, mode: mode, credentials: {
+                let result = await CampusAuthentication.login(transport: transport, mode: mode, deadline: deadline, credentials: {
                     try transport.lease.requireValid(); guard let accountID else { return nil }; return try await repository.credentials(accountID)
                 }, progress: { [weak self] text in await self?.campusProgress(text, transport: transport) }, confirmed: { [weak self] result in await self?.campusSuccess(result, transport: transport) })
-                await transport.closeAndDrain()
+                // Keep the same monotonic end point for request cleanup.  A
+                // late response cannot extend the 15 second work window or
+                // the eight second cleanup budget.
+                await transport.closeAndDrain(until: deadline.cleanupEnd)
                 guard self.campusTransport === transport else { return }
+                self.campusDeadlineTask?.cancel(); self.campusDeadlineTask = nil
                 let stillValid = route.epoch == self.network.epoch && !Task.isCancelled
                 if stillValid && !self.campusConfirmed { self.campusMessage = result.message; self.campusNeedsChoice = result.needsChoice }
                 self.campusRunning = false; self.campusTask = nil; self.campusTransport = nil
@@ -30,9 +41,14 @@ extension AppState {
     func expireCampus(transport: NetworkTransport) {
         guard campusTransport === transport, campusRunning, transport.lease.isValid else { return }
         transport.cancel(); campusTask?.cancel(); campusNeedsChoice = false
+        campusDeadlineTask?.cancel(); campusDeadlineTask = nil
         if !campusConfirmed { campusMessage = "登录超时，已停止；请手动检查联网状态" }
     }
-    func cancelCampus() { campusTransport?.cancel(); campusTask?.cancel(); if campusRunning { campusConfirmed = false; campusMessage = "认证已停止，正在清理请求" } }
+    func cancelCampus() {
+        campusDeadlineTask?.cancel(); campusDeadlineTask = nil
+        campusTransport?.cancel(); campusTask?.cancel()
+        if campusRunning { campusConfirmed = false; campusMessage = "认证已停止，正在清理请求" }
+    }
     func waitCampus() async { cancelCampus(); let old = campusTask; await old?.value }
     func lookupName(_ id: String) {
         guard nameTask == nil, active, accounts.accounts.first(where: { $0.id == id })?.hasNameOpportunity == true else { return }

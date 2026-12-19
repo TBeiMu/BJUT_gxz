@@ -75,6 +75,7 @@ struct ExamEdit: Identifiable { var id = UUID(); var record: ExamRecord?; var re
     var pendingAcademicIdentity: SchoolIdentity?
     @ObservationIgnored var academicResult: (SchoolIdentity, [SchoolExam]?, GradeSnapshot?, Int64, OperationLease)?
     @ObservationIgnored var campusTask: Task<Void, Never>?
+    @ObservationIgnored var campusDeadlineTask: Task<Void, Never>?
     @ObservationIgnored var campusTransport: NetworkTransport?
     @ObservationIgnored var nameTask: Task<Void, Never>?
     @ObservationIgnored var nameTransport: NetworkTransport?

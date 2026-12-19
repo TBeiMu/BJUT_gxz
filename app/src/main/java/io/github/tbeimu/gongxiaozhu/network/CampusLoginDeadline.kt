@@ -10,16 +10,16 @@ internal object SystemMonotonicClock : MonotonicClock {
 }
 
 internal const val PORTAL_CALL_TIMEOUT_MS = 8_000L
-internal const val LOGIN_TASK_TIMEOUT_MS = 75_000L
+internal const val LOGIN_WORK_TIMEOUT_MS = 15_000L
 internal const val LOGIN_CLEANUP_BUDGET_MS = PORTAL_CALL_TIMEOUT_MS
-internal const val LOGIN_WORK_TIMEOUT_MS = LOGIN_TASK_TIMEOUT_MS - LOGIN_CLEANUP_BUDGET_MS
-internal const val CAMPUS_AUTH_TIMEOUT_MS = 60_000L
+internal const val LOGIN_TASK_TIMEOUT_MS = LOGIN_WORK_TIMEOUT_MS + LOGIN_CLEANUP_BUDGET_MS
+internal const val CAMPUS_AUTH_TIMEOUT_MS = LOGIN_WORK_TIMEOUT_MS
 internal const val CAMPUS_RECONCILIATION_TIMEOUT_MS = 10_000L
 
 /**
- * The foreground service task is bounded to 75 seconds. Reserve the portal call timeout
+ * The foreground service task is bounded to 23 seconds. Reserve the portal call timeout
  * for cancellation cleanup, then let authentication and reconciliation share the first
- * 67 seconds. Reconciliation can use up to 10 seconds when authentication finishes early.
+ * 15 seconds. Reconciliation can use up to 10 seconds when authentication finishes early.
  */
 class CampusLoginDeadline private constructor(
     private val clock: MonotonicClock,

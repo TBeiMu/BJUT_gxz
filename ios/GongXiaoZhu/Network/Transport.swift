@@ -225,10 +225,20 @@ final class NetworkTransport: @unchecked Sendable {
 
     func request(_ url: URL, purpose: RequestPurpose, method: String = "GET", headers: [(String, String)] = [], body: Data? = nil,
                  timeout: Double = 18, limit: Int = 2 * 1024 * 1024, ipv4: Bool = false,
+                 deadline: ContinuousClock.Instant? = nil,
                  stream: (@Sendable (Data) throws -> Void)? = nil,
                  onHead: (@Sendable (Int, [(String, String)]) throws -> Void)? = nil) async throws -> HTTPResponse {
         guard Addresses.allowed(url, purpose), method == "GET" || method == "POST" else { throw AppError.address }
         try lease.requireValid(); try Task.checkCancellation()
+        let requestEnd = ContinuousClock.now.advanced(by: .seconds(timeout))
+        let effectiveEnd = min(requestEnd, deadline ?? requestEnd)
+        func remainingSeconds() throws -> Double {
+            let duration = ContinuousClock.now.duration(to: effectiveEnd).components
+            let remaining = Double(duration.seconds) + Double(duration.attoseconds) / 1_000_000_000_000_000_000
+            guard remaining > 0 else { throw purpose == .portal ? AppError.campusTimeout : AppError.connection }
+            return remaining
+        }
+        let connectSeconds = min(try remainingSeconds(), 8)
         let call = HTTPCall(); let id = UUID().uuidString
         lock.withLock { calls[id] = call }
         defer {
@@ -241,7 +251,7 @@ final class NetworkTransport: @unchecked Sendable {
         }
         return try await withTaskCancellationHandler {
             let bootstrap = NIOTSConnectionBootstrap(group: Self.loops)
-                .connectTimeout(.milliseconds(Int64(min(timeout, 8) * 1000)))
+                .connectTimeout(.milliseconds(Int64(connectSeconds * 1000)))
                 .channelOption(NIOTSChannelOptions.waitForActivity, value: false)
                 .configureNWParameters { [route] parameters in
                     parameters.requiredInterface = route.interface
@@ -269,9 +279,11 @@ final class NetworkTransport: @unchecked Sendable {
                 throw error
             }
             call.attach(channel)
+            let responseSeconds: Double
+            do { responseSeconds = try remainingSeconds() } catch { channel.close(promise: nil); throw error }
             let promise = channel.eventLoop.makePromise(of: HTTPResponse.self)
             let collector = HTTPCollector(promise: promise, url: url, limit: limit, timeoutError: timeoutError, stream: stream, onHead: onHead)
-            let timer = channel.eventLoop.scheduleTask(in: .milliseconds(Int64(timeout * 1000))) {
+            let timer = channel.eventLoop.scheduleTask(in: .milliseconds(max(1, Int64(responseSeconds * 1000)))) {
                 if !collector.complete { collector.complete = true; promise.fail(timeoutError); channel.close(promise: nil) }
             }
             do {
@@ -315,6 +327,30 @@ final class NetworkTransport: @unchecked Sendable {
         }
     }
     func closeAndDrain() async { cancel(); await drain() }
+
+    /// Cancel every active request and wait only until the supplied monotonic
+    /// deadline.  Campus authentication uses this to keep request cleanup
+    /// inside its eight second post-work budget even when the owning task was
+    /// already cancelled by the UI or the system.
+    func closeAndDrain(until deadline: ContinuousClock.Instant) async {
+        cancel()
+        let transport = self
+        await Task.detached {
+            await transport.waitForDrain(until: deadline)
+        }.value
+    }
+
+    private func waitForDrain(until deadline: ContinuousClock.Instant) async {
+        while lock.withLock({ !calls.isEmpty }) {
+            let duration = ContinuousClock.now.duration(to: deadline).components
+            let seconds = Double(duration.seconds) + Double(duration.attoseconds) / 1_000_000_000_000_000_000
+            guard seconds > 0 else { return }
+            let remaining = UInt64(seconds * 1_000_000_000)
+            do {
+                try await Task.sleep(nanoseconds: min(remaining, 50_000_000))
+            } catch { return }
+        }
+    }
 }
 
 actor CookieHTTPClient {
