@@ -228,6 +228,7 @@ struct WeekGrid: View {
     @Environment(AppState.self) var app
     @Environment(\.dynamicTypeSize) var typeSize
     @ScaledMetric(relativeTo: .body) private var rowHeight = 58.0
+    @ScaledMetric(relativeTo: .caption2) private var railWidth = 36.0
     let week: ScheduleWeek
     let now: Date
     let select: ([Course]) -> Void
@@ -235,7 +236,7 @@ struct WeekGrid: View {
     var body: some View {
         GeometryReader { geometry in
             let inset: CGFloat = 2
-            let rail: CGFloat = typeSize.isAccessibilitySize ? 42 : 36
+            let rail = CGFloat(railWidth)
             let width = max(geometry.size.width - 2 * inset, typeSize.isAccessibilitySize ? 650 : 0)
             let column = (width - rail) / 7
             let rows = max(12, week.courses.flatMap(\.lessons).max() ?? 12)
@@ -247,7 +248,7 @@ struct WeekGrid: View {
                     }
                     ZStack(alignment: .topLeading) {
                         HStack(alignment: .top, spacing: 0) {
-                            VStack(spacing: 0) { ForEach(1...rows, id: \.self) { lesson in VStack(spacing: 3) { Text(LessonTimes.start(lesson) ?? "").font(.system(size: 8)); Text("\(lesson)").font(.caption.weight(.semibold)); Text(LessonTimes.end(lesson) ?? "").font(.system(size: 8)) }.foregroundStyle(.secondary).frame(width: rail, height: rowHeight) } }
+                            VStack(spacing: 0) { ForEach(1...rows, id: \.self) { lesson in VStack(spacing: 3) { Text(LessonTimes.start(lesson) ?? "").font(.caption2.monospacedDigit()); Text("\(lesson)").font(.caption.weight(.semibold)); Text(LessonTimes.end(lesson) ?? "").font(.caption2.monospacedDigit()) }.foregroundStyle(.secondary).frame(width: rail, height: rowHeight) } }
                             ForEach(0..<7) { day in
                                 Rectangle().fill(.primary.opacity(week.dates[day] == ShanghaiClock.day(now) ? 0.04 : (day >= 5 ? 0.02 : 0)))
                                     .frame(width: column - 1).overlay(alignment: .trailing) { Rectangle().fill(.primary.opacity(0.04)).frame(width: 0.5) }.padding(.trailing, 1)

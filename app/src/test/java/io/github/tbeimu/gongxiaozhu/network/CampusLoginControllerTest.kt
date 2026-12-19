@@ -21,10 +21,11 @@ class CampusLoginControllerTest {
     private val wifi = WifiConnection("wifi-1", PortalTransport { "" })
     private val secondWifi = WifiConnection("wifi-2", PortalTransport { "" })
     private class Fixture(scope: CoroutineScope, authenticator: CampusAuthenticator,
-        credentials: suspend (String?) -> AccountDraft? = { null }) {
+        credentials: suspend (String?) -> AccountDraft? = { null },
+        monotonicClock: MonotonicClock = SystemMonotonicClock) {
         val starts = mutableListOf<String>()
         var blocked = false
-        val controller = CampusLoginController(scope, authenticator, credentials, { starts += it }, { blocked = true })
+        val controller = CampusLoginController(scope, authenticator, credentials, { starts += it }, { blocked = true }, monotonicClock)
         fun start(): String = starts.last().also { check(controller.serviceStarted(it)) }
         fun ready(wifi: WifiConnection, automatic: Boolean = true, mode: NetworkMode = NetworkMode.AUTO) {
             controller.configure(true, automatic, mode, "demo-1")
@@ -42,6 +43,35 @@ class CampusLoginControllerTest {
         assertEquals(1, f.starts.size); assertEquals(0, calls)
         assertFalse(f.controller.serviceStarted("stale"))
         f.start(); runCurrent(); assertEquals(1, calls)
+    }
+
+    @Test fun controllerAndAuthenticatorShareTheSameAbsoluteTaskDeadline() = runTest {
+        val clock = MonotonicClock { testScheduler.currentTime }
+        val starts = mutableListOf<String>()
+        val finish = CompletableDeferred<LoginResult>()
+        var authDeadline: CampusLoginDeadline? = null
+        val controller = CampusLoginController(backgroundScope,
+            CampusAuthenticator { _, _, _, progress -> authDeadline = progress.deadline(); finish.await() },
+            { null }, { starts += it }, {}, clock)
+        controller.configure(true, false, NetworkMode.DORM_WIFI, "demo")
+        controller.wifiChanged(wifi)
+        controller.enterForeground()
+        controller.login()
+        runCurrent()
+
+        val id = starts.single()
+        assertEquals(LOGIN_TASK_TIMEOUT_MS, controller.remainingTaskMillis(id))
+        assertTrue(controller.serviceStarted(id))
+        runCurrent()
+        val deadline = requireNotNull(authDeadline)
+        assertEquals(controller.remainingTaskMillis(id), deadline.remainingTaskMillis())
+
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(LOGIN_TASK_TIMEOUT_MS - 5_000, controller.remainingTaskMillis(id))
+        assertEquals(controller.remainingTaskMillis(id), deadline.remainingTaskMillis())
+        finish.complete(LoginResult("完成", completed = true))
+        runCurrent()
     }
 
     @Test fun confirmedNoWifiNeverStartsServiceReadsCredentialsOrAuthenticates() = runTest {
@@ -136,7 +166,8 @@ class CampusLoginControllerTest {
     }
 
     @Test fun taskTimeoutAlsoBoundsMissingServiceStartup() = runTest {
-        val f = Fixture(backgroundScope, CampusAuthenticator { _, _, _, _ -> error("no request before service") })
+        val f = Fixture(backgroundScope, CampusAuthenticator { _, _, _, _ -> error("no request before service") },
+            monotonicClock = MonotonicClock { testScheduler.currentTime })
         f.ready(wifi); runCurrent(); advanceTimeBy(LOGIN_TASK_TIMEOUT_MS); runCurrent()
         assertFalse(f.controller.state.value.running)
         assertTrue(f.controller.state.value.message.contains("超时"))
@@ -146,7 +177,8 @@ class CampusLoginControllerTest {
 
     @Test fun authenticationHardDeadlineStopsRunningTask() = runTest {
         var cancelled = false
-        val f = Fixture(backgroundScope, CampusAuthenticator { _, _, _, _ -> try { awaitCancellation() } finally { cancelled = true } })
+        val f = Fixture(backgroundScope, CampusAuthenticator { _, _, _, _ -> try { awaitCancellation() } finally { cancelled = true } },
+            monotonicClock = MonotonicClock { testScheduler.currentTime })
         f.ready(wifi); f.start(); runCurrent(); advanceTimeBy(LOGIN_TASK_TIMEOUT_MS); runCurrent()
         assertTrue(cancelled); assertFalse(f.controller.state.value.running)
     }
@@ -255,7 +287,8 @@ class CampusLoginControllerTest {
 
     @Test fun shortTitlesNeverCancelTheTaskAndHardDeadlineDoesNotReplayThem() = runTest {
         var calls = 0
-        val f = Fixture(backgroundScope, CampusAuthenticator { _, _, _, _ -> calls++; awaitCancellation() })
+        val f = Fixture(backgroundScope, CampusAuthenticator { _, _, _, _ -> calls++; awaitCancellation() },
+            monotonicClock = MonotonicClock { testScheduler.currentTime })
         val notice = CampusConnectionNotice(backgroundScope)
         notice.setVisible(true)
         backgroundScope.launch { f.controller.state.collect { notice.update(it) } }
@@ -276,7 +309,8 @@ class CampusLoginControllerTest {
     }
 
     @Test fun dormTitleShowsTimeoutOnlyWhenTaskActuallyTimesOut() = runTest {
-        val fixture = Fixture(backgroundScope, CampusAuthenticator { _, _, _, _ -> awaitCancellation() })
+        val fixture = Fixture(backgroundScope, CampusAuthenticator { _, _, _, _ -> awaitCancellation() },
+            monotonicClock = MonotonicClock { testScheduler.currentTime })
         val notice = CampusConnectionNotice(backgroundScope)
         notice.setVisible(true)
         backgroundScope.launch { fixture.controller.state.collect(notice::update) }

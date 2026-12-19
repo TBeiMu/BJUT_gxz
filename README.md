@@ -37,11 +37,9 @@ v0.6.3 的[液态玻璃预览](docs/testing/液态玻璃预览与折射验证.md
 
 ## 安装与版本
 
-当前版本为 **[v0.6.3／44](https://github.com/TBeiMu/BJUT_gxz/releases/tag/v0.6.3)**，于 2026 年 12 月 15 日发布。升级后保留原有外观设置。
+当前版本为 **[v0.6.4／45](https://github.com/TBeiMu/BJUT_gxz/releases/tag/v0.6.4)**。本版优化校车页面、校园网认证时限、个性化保存和照片导入，并改善读屏、大字号和减少动态效果支持。
 
-12 月 15 日 13:23 更新了同版本安装包。开启液态玻璃后，今日和整周课表按课程着色，已结束的课程颜色变淡，个性化预览同步显示。**已安装此前 v0.6.3 的安卓用户请手动下载新版 APK 覆盖安装**，构建号仍为 44，应用内不会提示同版本更新。
+- **Android 12 及以上**可在「我的 → 检查更新」升级，或[下载固定签名 APK](https://github.com/TBeiMu/BJUT_gxz/releases/download/v0.6.4/gongxiaozhu.apk) 覆盖安装。请勿卸载旧版，以保留本机资料。
+- **iOS 17 及以上**可[下载未签名 IPA](https://github.com/TBeiMu/BJUT_gxz/releases/download/v0.6.4/gongxiaozhu-ios-unsigned.ipa)，需自行签名安装。iOS 按用户要求未验证。
 
-- **Android 12 及以上**可在「我的 → 检查更新」升级，或[下载固定签名 APK](https://github.com/TBeiMu/BJUT_gxz/releases/download/v0.6.3/gongxiaozhu.apk) 覆盖安装。请勿卸载旧版，以保留本机资料。
-- **iOS 17 及以上**可[下载未签名 IPA](https://github.com/TBeiMu/BJUT_gxz/releases/download/v0.6.3/gongxiaozhu-ios-unsigned.ipa)，需自行签名安装。iOS 按用户要求未验证。
-
-Android 12 和 16 模拟器已完成从 v0.6.2 覆盖升级及外观设置保留检查。未做实体手机和真实校园网络专项测试。详见 [v0.6.3 验证记录](docs/testing/v0.6.3验证.md)。
+Android 自动化检查与覆盖安装结果见 [v0.6.4 验证记录](docs/testing/v0.6.4验证.md)。本机真实校园网络及实体手机走查由用户进行。

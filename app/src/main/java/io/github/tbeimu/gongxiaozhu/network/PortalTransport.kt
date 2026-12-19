@@ -72,7 +72,7 @@ internal fun portalClientBuilder() = OkHttpClient.Builder()
     }
     .connectTimeout(5, TimeUnit.SECONDS)
     .readTimeout(5, TimeUnit.SECONDS)
-    .callTimeout(8, TimeUnit.SECONDS)
+    .callTimeout(PORTAL_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
 
 /** Async calls follow the bounded authentication task and WiFi lifetime. No HTTP logging. */
 class HttpPortalTransport(private val calls: Call.Factory, private val ipv4Calls: OkHttpClient? = null,

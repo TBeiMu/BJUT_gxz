@@ -8,14 +8,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal const val CAMPUS_AUTH_TIMEOUT_MS = 60_000L
-
 data class LoginResult(val message: String, val mode: NetworkMode? = null, val needsChoice: Boolean = false,
     val completed: Boolean = false, val problem: PortalProblem? = null)
 
 /** Confirmed connectivity is distinct from the lifetime of request cleanup. */
 fun interface LoginProgress {
     operator fun invoke(message: String)
+    fun deadline(): CampusLoginDeadline? = null
     fun modeIdentified(mode: NetworkMode) {}
     fun confirmed(result: LoginResult) {}
 }
@@ -26,12 +25,14 @@ fun interface CampusAuthenticator {
 }
 
 /** Recognition and preflight never send credentials; the current dorm flow uses one login endpoint. */
-class CampusLogin : CampusAuthenticator {
+class CampusLogin(private val monotonicClock: MonotonicClock = SystemMonotonicClock) : CampusAuthenticator {
     override suspend fun login(transport: PortalTransport, mode: NetworkMode, credentials: suspend () -> AccountDraft?,
         progress: LoginProgress): LoginResult {
-        val confirmed = ConfirmedState()
-        val result = try {
-            withTimeoutOrNull(CAMPUS_AUTH_TIMEOUT_MS) { authenticate(transport, mode, credentials, progress, confirmed) }
+        val deadline = progress.deadline() ?: CampusLoginDeadline.start(monotonicClock)
+        val confirmed = ConfirmedState(deadline)
+        val authBudget = deadline.remainingWorkMillis(CAMPUS_AUTH_TIMEOUT_MS)
+        val result = if (authBudget == 0L) confirmed.failure(PortalProblem.TIMED_OUT) else try {
+            withTimeoutOrNull(authBudget) { authenticate(transport, mode, credentials, progress, confirmed) }
                 ?: confirmed.failure(PortalProblem.TIMED_OUT)
         } catch (error: PortalException) {
             confirmed.failure(error.problem)
@@ -41,18 +42,23 @@ class CampusLogin : CampusAuthenticator {
         // Keep this bounded check outside the authentication timeout so a lost reply can be reconciled.
         if (!result.completed && ((confirmed.dormRecognized && !confirmed.dormRechecked) ||
             (confirmed.mode == NetworkMode.PUBLIC_WIFI && confirmed.submissionPending))) {
-            progress("正在通过当前 WiFi 复核校园联网状态…")
-            withTimeoutOrNull(10_000) {
-                if (confirmed.dormRecognized && confirmed.submissionPending) verifyDormLogin(transport, confirmed, progress)
-                else if (confirmed.dormRecognized) checkIpv4(transport) { confirmed.success(internetConfirmed(), progress) }
-                else try {
-                    if (requiredStatus(transport, PortalEndpoint.PUBLIC_STATUS)) {
-                        confirmed.success(alreadyAuthenticated(NetworkMode.PUBLIC_WIFI), progress)
-                    }
-                } catch (_: PortalException) { }
+            val reconciliationBudget = deadline.remainingWorkMillis(CAMPUS_RECONCILIATION_TIMEOUT_MS)
+            if (reconciliationBudget > 0L) {
+                progress("正在通过当前 WiFi 复核校园联网状态…")
+                withTimeoutOrNull(reconciliationBudget) {
+                    if (confirmed.dormRecognized && confirmed.submissionPending) verifyDormLogin(transport, confirmed, progress)
+                    else if (confirmed.dormRecognized) checkIpv4(transport) { confirmed.success(internetConfirmed(), progress) }
+                    else try {
+                        if (requiredStatus(transport, PortalEndpoint.PUBLIC_STATUS)) {
+                            confirmed.success(alreadyAuthenticated(NetworkMode.PUBLIC_WIFI), progress)
+                        }
+                    } catch (_: PortalException) { }
+                }
             }
         }
-        return confirmed.result ?: result
+        return confirmed.result ?: if (deadline.workExpired() && result.problem != PortalProblem.TIMED_OUT) {
+            confirmed.failure(PortalProblem.TIMED_OUT)
+        } else result
     }
 
     private suspend fun authenticate(transport: PortalTransport, mode: NetworkMode, credentials: suspend () -> AccountDraft?,
@@ -199,7 +205,7 @@ class CampusLogin : CampusAuthenticator {
         "user_password" to account.password, "login_method" to "1",
     ))
 
-    private class ConfirmedState {
+    private class ConfirmedState(private val deadline: CampusLoginDeadline) {
         var mode: NetworkMode? = null
         var dormRecognized = false
         var dormRechecked = false
@@ -209,6 +215,7 @@ class CampusLogin : CampusAuthenticator {
 
         fun success(result: LoginResult, progress: LoginProgress): LoginResult {
             check(result.completed && !result.needsChoice)
+            if (this.result == null && deadline.workExpired()) return failure(PortalProblem.TIMED_OUT)
             if (this.result == null) {
                 this.result = result
                 mode = result.mode

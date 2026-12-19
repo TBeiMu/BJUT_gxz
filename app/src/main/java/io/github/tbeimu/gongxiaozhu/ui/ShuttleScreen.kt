@@ -122,7 +122,6 @@ internal fun ShuttleTimetableContent(moment: LocalDateTime, selected: ShuttleDay
             }
             routes.forEach { route ->
                 GlassCard(Modifier.testTag("shuttle_route_${route.id}"), padding = PaddingValues(14.dp), spacing = 6.dp) {
-                    Text("${route.period}路线", style = MaterialTheme.typography.titleSmall)
                     Text(route.stops.joinToString(" → "), style = MaterialTheme.typography.bodyMedium, color = palette.inkSoft)
                 }
             }
@@ -141,6 +140,7 @@ private fun ShuttleTimeCard(route: ShuttleRoute, time: LocalTime, index: Int, ne
         .background(if (next) palette.accent else if (index % 2 == 0) palette.glass else palette.well)
         .border(.6.dp, if (next) palette.accent else palette.hairline, shape)
         .testTag("shuttle_departure_${route.id}_$index").semantics(mergeDescendants = true) {
+            contentDescription = "${route.period}，${route.origin}，${shuttleTimeLabel(time)}"
             stateDescription = when { next -> "下一班"; past -> "已过计划发车时间"; else -> "计划发车时间" }
         }.padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -87,7 +87,8 @@ struct ShuttlePage: View {
                                 ForEach(routes) { route in
                                     if index < route.departures.count {
                                         let time = route.departures[index]
-                                        ShuttleTimeCell(time: time, last: index == route.departures.count - 1, striped: index % 2 != 0,
+                                        ShuttleTimeCell(time: time, routeContext: route.period + "，" + route.origin,
+                                            last: index == route.departures.count - 1, striped: index % 2 != 0,
                                             highlighted: next?.route.id == route.id && next?.time == time,
                                             past: isToday && time < ShanghaiClock.format(moment, "HH:mm"))
                                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -100,7 +101,6 @@ struct ShuttlePage: View {
                     ForEach(routes) { route in
                         AppCard {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(route.period + "路线").font(.subheadline.weight(.semibold))
                                 Text(route.stops.joined(separator: " → "))
                                     .font(.subheadline).foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -154,6 +154,7 @@ private struct ShuttleTimeCell: View {
     @Environment(\.colorScheme) private var scheme
     @ScaledMetric(relativeTo: .body) private var timeSize = 18.0
     let time: String
+    let routeContext: String
     let last: Bool
     let striped: Bool
     let highlighted: Bool
@@ -196,7 +197,7 @@ private struct ShuttleTimeCell: View {
         .background(fill, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(border, lineWidth: 0.6))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(ShuttleRoute.timeLabel(time) + (last ? "，末车" : ""))
+        .accessibilityLabel(routeContext + "，" + ShuttleRoute.timeLabel(time) + (last ? "，末车" : ""))
         .accessibilityValue(highlighted ? "下一班" : (past ? "已过计划发车时间" : "计划发车时间"))
     }
 }

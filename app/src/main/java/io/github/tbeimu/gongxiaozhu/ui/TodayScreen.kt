@@ -397,10 +397,11 @@ private fun dayBlocks(schedule: DisplaySchedule, date: LocalDate): List<CourseBl
 private fun WeekStrip(dates: List<LocalDate>, selected: LocalDate, today: LocalDate, schedule: DisplaySchedule,
     toneOrder: Map<String, Int>, onSelect: (LocalDate) -> Unit) {
     val palette = gxz
+    val reduceMotion = LocalReducedMotion.current
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp)) {
         val cell = maxWidth / 7
         val index = dates.indexOf(selected).coerceAtLeast(0)
-        val x = if (LocalReducedMotion.current) cell * index else
+        val x = if (reduceMotion) cell * index else
             animateDpAsState(cell * index, Motion.snappy(), label = "所选日期").value
         val shape = RoundedCornerShape(18.dp)
         val glass = palette.liquidGlassEnabled
@@ -412,8 +413,9 @@ private fun WeekStrip(dates: List<LocalDate>, selected: LocalDate, today: LocalD
             dates.forEachIndexed { day, date ->
                 val chosen = date == selected
                 val isToday = date == today
-                val ink by animateColorAsState(when { chosen -> selectedInk; isToday -> palette.accent; else -> palette.ink },
-                    tween(Motion.MEDIUM), label = "日期文字")
+                val targetInk = when { chosen -> selectedInk; isToday -> palette.accent; else -> palette.ink }
+                val ink = if (reduceMotion) targetInk else animateColorAsState(targetInk,
+                    tween(Motion.MEDIUM), label = "日期文字").value
                 val dots = remember(schedule, date) { dayBlocks(schedule, date).take(3) }
                 Column(Modifier.weight(1f).height(74.dp).clip(shape)
                     .clickable(role = Role.Tab) { onSelect(date) }.testTag("agenda_day_$day"),

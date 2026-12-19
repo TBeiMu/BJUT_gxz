@@ -2,12 +2,17 @@ package io.github.tbeimu.gongxiaozhu.network
 
 import io.github.tbeimu.gongxiaozhu.data.AccountDraft
 import io.github.tbeimu.gongxiaozhu.data.NetworkMode
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class CampusLoginTest {
     private val account = AccountDraft(label = "模拟账号", username = "demo &+=中文", password = "  demo&+%?=中文  ")
     private val offline = "dr1002({\"result\":0});"
@@ -197,6 +202,66 @@ class CampusLoginTest {
         }
         assertInternetOnly(CampusLogin().login(transport, NetworkMode.DORM_WIFI, { account }, {}))
         assertEquals(1, logins); assertEquals(2, connectivityChecks)
+    }
+
+    @Test fun reconciliationUsesRemainingSharedBudgetAndConfirmsBeforeDeadline() = runTest {
+        val clock = MonotonicClock { testScheduler.currentTime }
+        var checks = 0
+        var confirmedAt: Long? = null
+        val transport = object : PortalTransport {
+            override suspend fun execute(request: PortalRequest): String = when (request.endpoint) {
+                PortalEndpoint.DORM_STATUS -> offline
+                PortalEndpoint.DORM_LOGIN -> { delay(59_000); throw PortalException(PortalProblem.TIMED_OUT) }
+                else -> error("Unexpected request")
+            }
+            override suspend fun hasIpv4Internet(onConfirmed: () -> Unit): Boolean {
+                if (++checks == 1) return false
+                delay(LOGIN_WORK_TIMEOUT_MS - 60_000L)
+                onConfirmed()
+                return true
+            }
+        }
+        val progress = object : LoginProgress {
+            override fun invoke(message: String) = Unit
+            override fun confirmed(result: LoginResult) { confirmedAt = testScheduler.currentTime }
+        }
+
+        val result = CampusLogin(clock).login(transport, NetworkMode.DORM_WIFI, { account }, progress)
+
+        assertTrue(result.completed)
+        assertEquals(LOGIN_WORK_TIMEOUT_MS - 1_000L, confirmedAt)
+        assertEquals(2, checks)
+    }
+
+    @Test fun reconciliationCancellationReservesOnePortalTimeoutForCleanup() = runTest {
+        val clock = MonotonicClock { testScheduler.currentTime }
+        var checks = 0
+        var confirmed = false
+        val transport = object : PortalTransport {
+            override suspend fun execute(request: PortalRequest): String = when (request.endpoint) {
+                PortalEndpoint.DORM_STATUS -> offline
+                PortalEndpoint.DORM_LOGIN -> { delay(59_000); throw PortalException(PortalProblem.TIMED_OUT) }
+                else -> error("Unexpected request")
+            }
+            override suspend fun hasIpv4Internet(onConfirmed: () -> Unit): Boolean {
+                if (++checks == 1) return false
+                try {
+                    awaitCancellation()
+                } finally {
+                    withContext(NonCancellable) { delay(PORTAL_CALL_TIMEOUT_MS) }
+                }
+            }
+        }
+        val progress = object : LoginProgress {
+            override fun invoke(message: String) = Unit
+            override fun confirmed(result: LoginResult) { confirmed = true }
+        }
+
+        val result = CampusLogin(clock).login(transport, NetworkMode.DORM_WIFI, { account }, progress)
+
+        assertEquals(PortalProblem.TIMED_OUT, result.problem)
+        assertFalse(confirmed)
+        assertEquals(LOGIN_TASK_TIMEOUT_MS, testScheduler.currentTime)
     }
 
     @Test fun fallbackInternetCheckHasDeadlineAndPreservesCallerCancellation() = runTest {

@@ -87,6 +87,7 @@ class ShuttleTimetableUiTest {
         compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "下一班")).assertCountEquals(1)
         capture("normal")
         shuttleRoutes(ShuttleDayType.WORKDAY).forEach { route ->
+            compose.onNodeWithText(route.period + "路线").assertDoesNotExist()
             route.departures.forEachIndexed { index, time ->
                 compose.onNodeWithTag("shuttle_time_${route.id}_$index", useUnmergedTree = true)
                     .performScrollTo().assertIsDisplayed().assertTextEquals(shuttleTimeLabel(time))
@@ -162,6 +163,7 @@ class ShuttleTimetableUiTest {
         compose.onNodeWithTag("shuttle_status").assertTextEquals("下一班预计 8:00 · 中蓝校区发车")
         capture("weekend-compact")
         shuttleRoutes(ShuttleDayType.WEEKEND).forEach { route ->
+            compose.onNodeWithText(route.period + "路线").assertDoesNotExist()
             route.departures.forEachIndexed { index, time ->
                 compose.onNodeWithTag("shuttle_time_" + route.id + "_" + index, useUnmergedTree = true)
                     .performScrollTo().assertIsDisplayed().assertTextEquals(shuttleTimeLabel(time))
@@ -265,6 +267,12 @@ class ShuttleTimetableUiTest {
                 .performScrollTo().assertIsDisplayed().assertTextEquals("末车")
             compose.onNodeWithText(route.stops.joinToString(" → ")).performScrollTo().assertIsDisplayed()
         }
+    }
+
+    @Test fun departureAccessibleLabelIncludesItsColumnContext() {
+        show()
+        compose.onNodeWithTag("shuttle_departure_morning_0")
+            .assertContentDescriptionEquals("早间，中蓝校区，7:20")
     }
 
     /** Drive the registered clock receiver without changing device time or sending protected broadcasts. */

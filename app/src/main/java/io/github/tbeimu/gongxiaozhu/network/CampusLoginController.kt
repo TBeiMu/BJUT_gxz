@@ -37,6 +37,7 @@ class CampusLoginController(
     private val credentials: suspend (String?) -> AccountDraft?,
     private val startService: (String) -> Unit,
     private val storageFailure: () -> Unit,
+    private val monotonicClock: MonotonicClock = SystemMonotonicClock,
 ) {
     private val mutable = MutableStateFlow(LoginUiState())
     val state = mutable.asStateFlow()
@@ -53,7 +54,8 @@ class CampusLoginController(
     private var attempt: Attempt? = null
     private var serviceOwner: String? = null
 
-    private class Attempt(val id: String, val wifi: WifiConnection, val accountId: String?, val mode: NetworkMode) {
+    private class Attempt(val id: String, val wifi: WifiConnection, val accountId: String?, val mode: NetworkMode,
+        val deadline: CampusLoginDeadline) {
         val started = CompletableDeferred<Unit>()
         var cancelled = false
         var deadlineReached = false
@@ -117,13 +119,19 @@ class CampusLoginController(
             mutable.value = LoginUiState(message = "未连接 WiFi，请先连接校园 WiFi", wifiSnapshotKnown = true)
             return
         }
-        val current = Attempt(UUID.randomUUID().toString(), selected, accountId, mode)
+        val current = Attempt(UUID.randomUUID().toString(), selected, accountId, mode,
+            CampusLoginDeadline.start(monotonicClock))
         attempt = current
         mutable.value = LoginUiState(true, "正在启动认证，可切换到后台…", true,
             mode = current.mode, taskId = current.id, wifiSnapshotKnown = true)
         job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                withTimeout(LOGIN_TASK_TIMEOUT_MS) {
+                val taskBudget = current.deadline.remainingTaskMillis()
+                if (taskBudget == 0L) {
+                    expire(current)
+                    return@launch
+                }
+                withTimeout(taskBudget) {
                     current.started.await()
                     val transport = DiagnosticPortalTransport(current.wifi.transport) { diagnostic ->
                         if (attempt === current && !current.cancelled) {
@@ -138,6 +146,7 @@ class CampusLoginController(
                                 }
                             }
                         }
+                        override fun deadline(): CampusLoginDeadline = current.deadline
                         override fun modeIdentified(mode: NetworkMode) {
                             scope.launch {
                                 if (owns(current) && state.value.outcome == null) {
@@ -209,6 +218,8 @@ class CampusLoginController(
         return current.started.complete(Unit)
     }
 
+    fun remainingTaskMillis(id: String): Long? = attempt?.takeIf { it.id == id }?.deadline?.remainingTaskMillis()
+
     fun cancel(id: String? = state.value.taskId, message: String = "认证已取消；已建立的网络连接不会退出") {
         val current = attempt ?: return
         if (id != current.id || current.cancelled) return
@@ -249,5 +260,3 @@ class CampusLoginController(
 
     suspend fun awaitStopped() { job?.join() }
 }
-
-internal const val LOGIN_TASK_TIMEOUT_MS = 75_000L

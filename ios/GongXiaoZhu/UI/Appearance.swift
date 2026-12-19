@@ -3,6 +3,8 @@ import Observation
 import PhotosUI
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import ImageIO
+import UniformTypeIdentifiers
 
 struct AppearancePreferences: Codable, Equatable {
     var theme = "system"
@@ -29,8 +31,23 @@ struct AppearancePreferences: Codable, Equatable {
         (0...100).contains(glassTransparency ?? 58) && photoColor.count == 3 && photoColor.allSatisfy { (0...1).contains($0) }
     }
 }
+
+private struct PreparedWallpaper: @unchecked Sendable {
+    let image: UIImage
+    let jpegData: Data
+    let averageColor: [Double]
+}
+
+private enum WallpaperPreparationError: Error {
+    case invalidImage
+    case encodingFailed
+}
+
 @MainActor @Observable final class AppearanceStore {
-    var preferences = AppearancePreferences() { didSet { if preferences.valid, let data = try? JSONEncoder().encode(preferences) { UserDefaults.standard.set(data, forKey: "appearance.preferences") } } }
+    @ObservationIgnored private var editingTransparency = false
+    @ObservationIgnored private var photoImportID: UUID?
+    @ObservationIgnored private var photoImportTask: Task<PreparedWallpaper, Error>?
+    var preferences = AppearancePreferences() { didSet { if !editingTransparency { persistPreferences() } } }
     var photo: UIImage?
     var error: String?
     static var photoURL: URL { VaultFile.directory.appendingPathComponent("wallpaper.jpg") }
@@ -62,24 +79,100 @@ struct AppearancePreferences: Codable, Equatable {
         return Self.gradients[preferences.preset]
     }
     private var schemeColor: Color { preferences.theme == "dark" ? Color(hex: 0x0F1115) : Color(hex: 0xF5F5F5) }
+    private func persistPreferences() {
+        guard preferences.valid, let data = try? JSONEncoder().encode(preferences) else { return }
+        UserDefaults.standard.set(data, forKey: "appearance.preferences")
+    }
+    func setTransparencyEditing(_ editing: Bool) {
+        guard editingTransparency != editing else { return }
+        editingTransparency = editing
+        if !editing { persistPreferences() }
+    }
     func importPhoto(_ data: Data) async {
-        guard data.count <= 30 * 1024 * 1024, let original = UIImage(data: data), original.size.width > 0, original.size.height > 0, original.size.width * original.size.height <= 60_000_000 else { error = "图片无法读取或文件过大"; return }
-        let ratio = min(1, 2400 / max(original.size.width, original.size.height))
-        let size = CGSize(width: original.size.width * ratio, height: original.size.height * ratio)
-        let image = UIGraphicsImageRenderer(size: size).image { _ in original.draw(in: CGRect(origin: .zero, size: size)) }
-        guard let bytes = image.jpegData(compressionQuality: 0.88) else { error = "图片保存失败"; return }
-        do {
-            try VaultFile.atomicWrite(bytes, to: Self.photoURL); photo = image
-            if let input = CIImage(image: image) {
-                let filter = CIFilter.areaAverage(); filter.inputImage = input; filter.extent = input.extent
-                if let output = filter.outputImage {
-                    var pixel = [UInt8](repeating: 0, count: 4)
-                    CIContext(options: [.workingColorSpace: NSNull()]).render(output, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
-                    preferences.photoColor = pixel.prefix(3).map { Double($0) / 255 }
-                }
+        photoImportTask?.cancel()
+        let requestID = UUID()
+        photoImportID = requestID
+        error = nil
+        let worker = Task.detached(priority: .userInitiated) {
+            try Self.preparePhoto(data)
+        }
+        photoImportTask = worker
+        defer {
+            if photoImportID == requestID {
+                photoImportTask = nil
+                photoImportID = nil
             }
-            preferences.mode = "photo"
-        } catch { self.error = "图片未能保存，原背景已保留" }
+        }
+        let prepared: PreparedWallpaper
+        do {
+            prepared = try await withTaskCancellationHandler {
+                try await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+        } catch is CancellationError {
+            return
+        } catch WallpaperPreparationError.invalidImage {
+            guard photoImportID == requestID else { return }
+            error = "图片无法读取或文件过大"
+            return
+        } catch WallpaperPreparationError.encodingFailed {
+            guard photoImportID == requestID else { return }
+            error = "图片保存失败"
+            return
+        } catch {
+            guard photoImportID == requestID else { return }
+            error = "图片保存失败"
+            return
+        }
+        guard photoImportID == requestID, !Task.isCancelled else { return }
+        do {
+            try VaultFile.atomicWrite(prepared.jpegData, to: Self.photoURL)
+            photo = prepared.image
+            var updated = preferences
+            updated.photoColor = prepared.averageColor
+            updated.mode = "photo"
+            preferences = updated
+        } catch {
+            self.error = "图片未能保存，原背景已保留"
+        }
+    }
+    nonisolated private static func preparePhoto(_ data: Data) throws -> PreparedWallpaper {
+        guard data.count <= 30 * 1024 * 1024,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              width > 0, height > 0, width <= 60_000_000 / height else {
+            throw WallpaperPreparationError.invalidImage
+        }
+        try Task.checkCancellation()
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2400,
+            kCGImageSourceCreateThumbnailWithTransform: true
+        ]
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            throw WallpaperPreparationError.invalidImage
+        }
+        try Task.checkCancellation()
+        let encoded = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(encoded, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw WallpaperPreparationError.encodingFailed
+        }
+        CGImageDestinationAddImage(destination, thumbnail, [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw WallpaperPreparationError.encodingFailed }
+
+        let input = CIImage(cgImage: thumbnail)
+        let filter = CIFilter.areaAverage()
+        filter.inputImage = input
+        filter.extent = input.extent
+        guard let output = filter.outputImage else { throw WallpaperPreparationError.encodingFailed }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        CIContext(options: [.workingColorSpace: NSNull()]).render(output, toBitmap: &pixel, rowBytes: 4,
+            bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        return PreparedWallpaper(image: UIImage(cgImage: thumbnail), jpegData: encoded as Data,
+            averageColor: pixel.prefix(3).map { Double($0) / 255 })
     }
     func reset() {
         var defaults = AppearancePreferences()
@@ -602,7 +695,8 @@ struct AppearancePage: View {
                 AppCard {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("卡片通透度 \(Int(appearance.preferences.activeTransparency))%").font(.headline)
-                        Slider(value: $appearance.preferences.activeTransparency, in: 0...100, step: 2)
+                        Slider(value: $appearance.preferences.activeTransparency, in: 0...100, step: 2,
+                               onEditingChanged: { appearance.setTransparencyEditing($0) })
                         if appearance.preferences.liquidGlassEnabled {
                             GlassChoices(selection: $appearance.preferences.activeTransparency,
                                          options: [(20, "轻透 20%"), (58, "默认 58%"), (100, "全透 100%")])
@@ -622,7 +716,7 @@ struct AppearancePage: View {
             }.padding(20).frame(maxWidth: 760)
         }.navigationTitle("个性化")
             .photosPicker(isPresented: $photoPicker, selection: $photoItem, matching: .images)
-            .onChange(of: photoPicker || appearance.error != nil) { _, value in app.modal("photo-picker", value) }.onDisappear { app.modal("photo-picker", false) }
+            .onChange(of: photoPicker || appearance.error != nil) { _, value in app.modal("photo-picker", value) }.onDisappear { app.modal("photo-picker", false); appearance.setTransparencyEditing(false) }
             .onChange(of: photoItem) { _, item in Task { if let data = try? await item?.loadTransferable(type: Data.self) { await appearance.importPhoto(data) } } }
             .alert("图片未保存", isPresented: Binding(get: { appearance.error != nil }, set: { if !$0 { appearance.error = nil } })) { Button("知道了") { appearance.error = nil } } message: { Text(appearance.error ?? "") }
     }

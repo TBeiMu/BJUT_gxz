@@ -56,11 +56,20 @@ class CampusLoginService : Service() {
                 return START_NOT_STICKY
             }
             ownedId = id
+            val taskBudget = controller.remainingTaskMillis(id) ?: run {
+                finishService()
+                return START_NOT_STICKY
+            }
+            if (taskBudget == 0L) {
+                controller.serviceTimedOut(id)
+                finishService()
+                return START_NOT_STICKY
+            }
             deadline?.cancel()
-            deadline = scope.launch { delay(LOGIN_TASK_TIMEOUT_MS); timeout() }
+            deadline = scope.launch { delay(taskBudget); timeout() }
             wakeLock?.let { if (it.isHeld) it.release() }
             wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
-                "$packageName:campus-login").apply { setReferenceCounted(false); acquire(LOGIN_TASK_TIMEOUT_MS) }
+                "$packageName:campus-login").apply { setReferenceCounted(false); acquire(taskBudget) }
             observer?.cancel()
             observer = scope.launch {
                 controller.state.collect { state ->
