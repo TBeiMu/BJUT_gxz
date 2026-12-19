@@ -24,14 +24,15 @@ class CampusLoginTimeoutTest {
         DORM(NetworkMode.DORM_WIFI, PortalEndpoint.DORM_STATUS, PortalEndpoint.DORM_LOGIN, PortalEndpoint.PUBLIC_STATUS),
     }
 
-    private class Fixture(scope: CoroutineScope, transport: PortalTransport, mode: NetworkMode = NetworkMode.AUTO) {
+    private class Fixture(scope: CoroutineScope, transport: PortalTransport, mode: NetworkMode = NetworkMode.AUTO,
+        monotonicClock: MonotonicClock = SystemMonotonicClock) {
         val starts = mutableListOf<String>()
         var credentialReads = 0
         val notice = CampusConnectionNotice(scope).apply { setVisible(true) }
         val controller = CampusLoginController(scope, CampusLogin(), {
             credentialReads++
             AccountDraft(label = "虚构账号", username = "fictional-timeout", password = "fictional-timeout-password")
-        }, starts::add, {})
+        }, starts::add, {}, monotonicClock)
 
         init {
             scope.launch { controller.state.collect(notice::update) }
@@ -333,7 +334,8 @@ class CampusLoginTimeoutTest {
     }
 
     @Test fun actualAuthenticationDeadlineReportsTimeoutBeforeTheServiceDeadline() = runTest {
-        val fixture = Fixture(backgroundScope, PortalTransport { awaitCancellation() })
+        val fixture = Fixture(backgroundScope, PortalTransport { awaitCancellation() },
+            monotonicClock = MonotonicClock { testScheduler.currentTime })
         runCurrent()
         advanceTimeBy(CAMPUS_AUTH_TIMEOUT_MS - 1); runCurrent()
         assertEquals(CampusTitlePhase.CONNECTING, fixture.notice.state.value?.phase)
