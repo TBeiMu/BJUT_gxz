@@ -117,9 +117,11 @@ class BillingRetainedControllerTest {
         h.controller.query(); runCurrent(); assertTrue(h.state.traffic!!.points.isEmpty())
         session.response = { demoSnapshot.copy(devices = emptyList(), sessionExpired = true) }
         h.controller.query(); runCurrent(); assertTrue(h.state.traffic!!.points.isEmpty())
-        session.response = { demoSnapshot.copy(devices = emptyList(), devicesError = "设备不可用") }
+        session.response = { demoSnapshot.copy(devices = emptyList(), devicesError = "设备不可用",
+            metrics = demoSnapshot.metrics + ("可用流量" to BillingMetric("321", "MB"))) }
         h.controller.query(); runCurrent()
         assertEquals(h.state.loadedAt, h.state.traffic!!.points.single().at)
+        assertEquals("321", h.state.traffic!!.points.single().available)
         day++
         session.response = { throw BillingException(BillingProblem.UNCONFIRMED) }
         h.controller.query(); runCurrent(); assertEquals(1, h.state.traffic!!.points.size)

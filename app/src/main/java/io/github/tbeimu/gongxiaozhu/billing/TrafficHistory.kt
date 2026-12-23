@@ -1,6 +1,7 @@
 package io.github.tbeimu.gongxiaozhu.billing
 
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -19,29 +20,47 @@ private val decimalReading = Regex("[0-9]{1,18}(?:[.][0-9]{1,12})?")
 data class TrafficPoint internal constructor(
     val day: String, val at: Long, val value: String, val unit: String,
     val fell: Boolean = false, val unitChanged: Boolean = false,
+    val available: String? = null,
 ) {
     val amount: BigDecimal get() = value.toBigDecimal()
     val time: String get() = timeLabel.format(Instant.ofEpochMilli(at))
     override fun toString() = "TrafficPoint(<redacted>)"
 }
 
-internal fun trafficPoint(metric: BillingMetric?, at: Long): TrafficPoint? {
+internal fun trafficPoint(metric: BillingMetric?, at: Long, remaining: BillingMetric? = null): TrafficPoint? {
     if (metric == null || at <= 0 || metric.unit !in trafficUnits || !decimalReading.matches(metric.value)) return null
     val day = Instant.ofEpochMilli(at).atZone(trafficZone).toLocalDate()
-    return TrafficPoint(day.toString(), at, metric.value, metric.unit)
+    val available = when {
+        remaining?.value == "不限量" -> "不限量"
+        remaining?.unit == metric.unit && decimalReading.matches(remaining.value) -> remaining.value
+        else -> null
+    }
+    return TrafficPoint(day.toString(), at, metric.value, metric.unit, available = available)
 }
 
-internal fun mergeTraffic(history: List<TrafficPoint>, point: TrafficPoint, today: LocalDate): List<TrafficPoint> {
-    val first = today.minusDays(29).toString()
-    val retained = history.filter { it.day in first..today.toString() }
-    val last = retained.lastOrNull()
-    if (point.day !in first..today.toString() || last != null && point.at <= last.at) return retained
-    val sameDay = last?.day == point.day
-    val next = if (last == null) point else point.copy(
-        fell = (sameDay && last.fell) || (last.unit == point.unit && point.amount < last.amount),
-        unitChanged = (sameDay && last.unitChanged) || last.unit != point.unit,
+internal const val DAY_MS = 86_400_000L
+internal const val MAX_RECENT = 1440
+internal fun trafficDate(at: Long): LocalDate = Instant.ofEpochMilli(at).atZone(trafficZone).toLocalDate()
+
+// A single ordered stream. Only the last 24 hours need more than one point per day.
+internal fun trimTraffic(history: List<TrafficPoint>, now: Long): List<TrafficPoint> {
+    val first = trafficDate(now).minusDays(29).toString()
+    val kept = history.filter { it.day >= first && it.at <= now }
+    return kept.filterIndexed { index, p ->
+        (p.at >= now - DAY_MS && index >= kept.size - MAX_RECENT) || p.day != kept.getOrNull(index + 1)?.day
+    }
+}
+
+internal fun mergeTraffic(history: List<TrafficPoint>, point: TrafficPoint, now: Long): List<TrafficPoint> {
+    val last = history.lastOrNull() ?: return trimTraffic(listOf(point), now)
+    if (point.at <= last.at || point.at > now) return history
+    val sameDay = last.day == point.day
+    val sameMonth = last.day.take(7) == point.day.take(7)
+    val next = point.copy(
+        fell = (sameDay && last.fell) || (sameMonth && last.unit == point.unit && point.amount < last.amount),
+        unitChanged = (sameDay && last.unitChanged) || (sameMonth && last.unit != point.unit),
     )
-    return (if (sameDay) retained.dropLast(1) else retained) + next
+    return trimTraffic(history + next, now)
 }
 
 internal data class TrafficDay(val day: LocalDate, val point: TrafficPoint?, val change: String?,
@@ -51,30 +70,79 @@ internal data class TrafficDay(val day: LocalDate, val point: TrafficPoint?, val
         "${point.time}，已用流量 ${point.value} ${point.unit}", change, from?.let { "上次记录 $it" }).joinToString("，")
 }
 
-/** Compare only with the preceding visible reading. Gaps affect the stroke, not a valid net change. */
-internal fun trafficDays(points: List<TrafficPoint>, today: LocalDate, count: Int): List<TrafficDay> {
-    require(count == 7 || count == 30)
-    val byDate = points.associateBy { it.day }
-    var previous: TrafficPoint? = null
-    return (count - 1 downTo 0).map { offset ->
-        val day = today.minusDays(offset.toLong())
-        val point = byDate[day.toString()] ?: return@map TrafficDay(day, null, null, null, false)
-        val last = previous
-        previous = point
-        val crossesMonth = last != null && YearMonth.from(day) != YearMonth.from(LocalDate.parse(last.day))
-        val reason = when {
-            point.fell && crossesMonth -> "读数回落，可能已重置。跨月，未计算变化"
-            point.fell -> "读数回落，可能已重置"
-            last == null -> null
-            crossesMonth -> "跨月，未计算变化"
-            point.unitChanged || point.unit != last.unit -> "单位变化，未计算变化"
-            point.amount < last.amount -> "读数回落，可能已重置"
-            else -> null
-        }
-        if (reason != null || last == null) TrafficDay(day, point, reason, null, false)
-        else {
-            val delta = (point.amount - last.amount).stripTrailingZeros().toPlainString()
-            TrafficDay(day, point, "较上次记录 +$delta ${point.unit}", last.time, day.minusDays(1).toString() == last.day)
+/** Daily markers summarize the whole day. Individual samples compare just the two readings. */
+internal fun trafficWindow(points: List<TrafficPoint>, now: Long, hourly: Boolean): List<TrafficDay> {
+    val visible = trimTraffic(points, now)
+    if (hourly) {
+        val recent = visible.filter { it.at >= now - DAY_MS }
+        return recent.mapIndexed { index, point ->
+            reading(trafficDate(point.at), point, recent.getOrNull(index - 1), true)
         }
     }
+    return trafficDays(visible, trafficDate(now))
 }
+
+internal fun trafficDays(points: List<TrafficPoint>, today: LocalDate): List<TrafficDay> {
+    val byDate = points.associateBy { it.day }
+    var previous: TrafficPoint? = null
+    return (29 downTo 0).map { offset ->
+        val day = today.minusDays(offset.toLong())
+        val point = byDate[day.toString()] ?: return@map TrafficDay(day, null, null, null, false)
+        reading(day, point, previous, false).also { previous = point }
+    }
+}
+
+private fun reading(day: LocalDate, point: TrafficPoint, last: TrafficPoint?, hourly: Boolean): TrafficDay {
+    val reason = when {
+        last != null && last.day.take(7) != point.day.take(7) -> "跨月，未计算变化"
+        !hourly && point.fell -> "读数回落，可能已重置"
+        last == null -> null
+        (!hourly && point.unitChanged) || point.unit != last.unit -> "单位变化，未计算变化"
+        point.amount < last.amount -> "读数回落，可能已重置"
+        else -> null
+    }
+    if (reason != null || last == null) return TrafficDay(day, point, reason, null, false)
+    val delta = (point.amount - last.amount).stripTrailingZeros().toPlainString()
+    return TrafficDay(day, point, "较上次记录 +$delta ${point.unit}", last.time, hourly || day.minusDays(1).toString() == last.day)
+}
+
+internal data class TrafficForecast(val title: String, val detail: String, val enough: Boolean? = null)
+
+internal fun trafficForecast(points: List<TrafficPoint>, now: Long): TrafficForecast {
+    val month = YearMonth.from(trafficDate(now))
+    val start = month.atDay(1).atStartOfDay(trafficZone).toInstant().toEpochMilli()
+    val reset = month.plusMonths(1).atDay(1).atStartOfDay(trafficZone).toInstant().toEpochMilli()
+    val latest = points.lastOrNull { it.at in start..now }
+        ?: return TrafficForecast("本月暂无记录", "每月 1 日重置，查询资费后可估算。")
+    if (now - latest.at > DAY_MS) return TrafficForecast("需要更新读数", "上次查询已超过 24 小时，请刷新资费。")
+    if (latest.available == "不限量") return TrafficForecast("本月不限量", "学校显示可用流量不限量。", true)
+    val left = latest.available?.toBigDecimalOrNull()
+        ?: return TrafficForecast("暂时无法预测", "需要同次查询中单位一致的已用和可用流量。")
+    if (left.signum() == 0) return TrafficForecast("可用流量已用完", "每月 1 日重置。", false)
+
+    // Never extrapolate across a counter drop or unit change.
+    val daily = points.filter { it.at in start..latest.at }.associateBy { it.day }.values.toList()
+    val boundary = daily.indices.lastOrNull { index ->
+        val p = daily[index]
+        val prev = daily.getOrNull(index - 1)
+        p.fell || p.unitChanged || (prev != null && (prev.unit != p.unit || prev.amount > p.amount))
+    }
+    val base = daily.drop(boundary ?: 0).firstOrNull { latest.at - it.at in DAY_MS..7 * DAY_MS }
+    if (base == null && (boundary != null || latest.at - start < DAY_MS)) {
+        return TrafficForecast("正在积累数据", "积累满 24 小时的用量后，请再查一次资费。")
+    }
+    val span = (latest.at - (base?.at ?: start)).toBigDecimal()
+    val used = latest.amount - (base?.amount ?: BigDecimal.ZERO)
+    val basis = if (base == null) "本月" else "近期"
+    val rate = (used * DAY_MS.toBigDecimal()).divide(span, 12, RoundingMode.HALF_UP)
+    // Compare before rounding. Count the full interval from the reading, including time spent offline.
+    val balance = left * span - used * (reset - latest.at).toBigDecimal()
+    val enough = balance.signum() >= 0
+    val margin = balance.abs().divide(span, 12, RoundingMode.HALF_UP)
+    val result = if (enough) "预计能用到月底" else "预计月底前用完"
+    val outcome = if (enough) "月底约剩" else "预计还差"
+    return TrafficForecast(result, "${basis}日均 ${rate.pretty()} ${latest.unit} · $outcome ${margin.pretty()} ${latest.unit}", enough)
+}
+
+private fun BigDecimal.pretty() = if (signum() > 0 && this < BigDecimal("0.01")) "<0.01"
+    else setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()

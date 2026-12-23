@@ -34,6 +34,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipeLeft
+import io.github.tbeimu.gongxiaozhu.ui.TrafficContent
+import androidx.compose.material3.Surface
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertHasClickAction
@@ -90,7 +93,7 @@ class BillingUiTest {
         val today = LocalDate.now(trafficZone)
         val points = listOf(6L, 1L, 0L).map { offset ->
             trafficPoint(BillingMetric((100 - offset).toString(), "MB"),
-                today.minusDays(offset).atTime(18, 20).atZone(trafficZone).toInstant().toEpochMilli())!!
+                today.minusDays(offset).atStartOfDay().atZone(trafficZone).toInstant().toEpochMilli())!!
         }
         var queries = 0
         val screen = mutableStateOf(AppUiState(data = data, loading = false,
@@ -99,19 +102,54 @@ class BillingUiTest {
         val card = compose.onNodeWithTag("metric_已用流量")
         val bounds = card.fetchSemanticsNode().boundsInRoot
         card.assertHasClickAction().performClick()
-        compose.onNodeWithText("近 7 天").assertIsSelected()
+        compose.onNodeWithText("近 24 小时").assertIsSelected()
         compose.onNodeWithContentDescription("已用流量 100 MB", substring = true).assertExists()
-        compose.onNodeWithTag("traffic_plot_MB").performScrollTo().performTouchInput { click(center) }
-        compose.onNodeWithContentDescription("当天无记录", substring = true).assertExists()
         compose.onNodeWithText("近 30 天").performScrollTo().performClick().assertIsSelected()
         compose.onNodeWithContentDescription("前一天").performClick()
         compose.onNodeWithContentDescription("已用流量 99 MB", substring = true).assertExists()
-        compose.onNodeWithText("关闭").performClick()
+        compose.onNodeWithTag("traffic_plot_MB").performScrollTo().performTouchInput { click(center) }
+        compose.onNodeWithContentDescription("当天无记录", substring = true).assertExists()
+        compose.onNodeWithContentDescription("关闭").performScrollTo().performClick()
         assertEquals(bounds, card.fetchSemanticsNode().boundsInRoot)
-        card.performClick(); compose.onNodeWithText("近 7 天").assertIsSelected()
+        card.performClick(); compose.onNodeWithText("近 24 小时").assertIsSelected()
         compose.runOnIdle { screen.value = screen.value.copy(data = AccountState()) }
         compose.onNodeWithText("流量趋势").assertDoesNotExist()
         assertEquals(0, queries)
+    }
+
+    @Test fun dragAndStepThroughSameDayReadingsAndKeepCurrentForecast() {
+        val now = System.currentTimeMillis()
+        val readings = listOf("10.20", "10.45", "11.32", "11.59", "11.63", "12.47", "12.81", "14.25", "14.36", "14.85")
+        val points = readings.mapIndexed { i, value ->
+            trafficPoint(BillingMetric(value, "GB"), now - (readings.lastIndex - i) * 3_600_000L, BillingMetric("25.15", "GB"))!!
+        }
+        val dark = mutableStateOf(false)
+        compose.setContent {
+            GongXiaoZhuTheme(WallpaperPreferences(themeMode = if (dark.value) AppThemeMode.DARK else AppThemeMode.LIGHT,
+                liquidGlassEnabled = dark.value)) {
+                Surface { TrafficContent(TrafficHistory(account.id, points)) {} }
+            }
+        }
+        fun preview(name: String) {
+            if (InstrumentationRegistry.getArguments().getString("gxzSavePreview") != "true") return
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            context.getExternalFilesDir(null)?.resolve("trend-$name.png")?.outputStream()?.use {
+                compose.onNodeWithTag("trend_sheet").captureToImage().asAndroidBitmap()
+                    .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+        compose.onNodeWithContentDescription("已用流量 14.85 GB", substring = true).assertExists()
+        compose.onNodeWithText("月底预测").assertExists()
+        preview("light")
+        compose.onNodeWithTag("traffic_plot_GB").performScrollTo().performTouchInput { swipeLeft() }
+        compose.onNodeWithContentDescription("已用流量 10.20 GB", substring = true).assertExists()
+        compose.onNodeWithContentDescription("下一条").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("已用流量 10.45 GB", substring = true).assertExists()
+        compose.runOnIdle { dark.value = true }
+        preview("dark")
+        compose.onNodeWithText("近 30 天").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("已用流量 14.85 GB", substring = true).assertExists()
+        compose.onNodeWithText("月底预测").assertExists()
     }
 
     @Test fun trendDistinguishesFirstUseOlderRecordsAndStorageErrorAtLargeFont() {
@@ -126,7 +164,7 @@ class BillingUiTest {
         compose.onNodeWithText("成功查询资费后，这里会记录流量变化").performScrollTo().assertIsDisplayed()
         val old = LocalDate.now(trafficZone).minusDays(12).atStartOfDay(trafficZone).toInstant().toEpochMilli()
         compose.runOnIdle { history.value = history.value.copy(points = listOf(trafficPoint(BillingMetric("0", "GB"), old)!!)) }
-        compose.onNodeWithText("近 7 天无记录", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("近 24 小时无记录", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("近 30 天").performScrollTo().performClick()
         compose.onNodeWithTag("traffic_plot_GB").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { history.value = TrafficHistory(account.id, warning = "流量记录无法读取") }

@@ -421,7 +421,7 @@ class BillingController(
 
     private fun saveCached(id: String, result: BillingSnapshot, loadedAt: Long) {
         if (!result.sessionExpired && result.notice.isNullOrBlank()) {
-            trafficPoint(result.metrics["已用流量"], loadedAt)?.let { updateTraffic(it) }
+            trafficPoint(result.metrics["已用流量"], loadedAt, result.metrics["可用流量"])?.let { updateTraffic(it) }
         }
         val repository = cache ?: return
         val epoch = ++cacheEpoch

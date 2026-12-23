@@ -24,7 +24,7 @@ internal class TrafficFixture {
         override fun decryptionKey() = checkNotNull(key)
         override fun clear() { key = null }
     })
-    val history = TrafficHistoryRepository(store, cipher) { today }
+    val history = TrafficHistoryRepository(store, cipher) { at(today.dayOfMonth, 23) }
     fun at(day: Int, hour: Int = 12) = today.withDayOfMonth(day).atTime(hour, 0).atZone(trafficZone).toInstant().toEpochMilli()
     fun point(day: Int, value: String, hour: Int = 12, unit: String = "MB") = trafficPoint(BillingMetric(value, unit), at(day, hour))!!
 }
@@ -36,7 +36,7 @@ class TrafficHistoryTest {
         for (p in input) history.history("a", p)
         val result = history.history("a", point(21, "500", 19))!!
         assertEquals(listOf("120", "150", "210", "230"), result.points.map { it.value })
-        val days = trafficDays(result.points, today, 7)
+        val days = trafficDays(result.points, today).takeLast(7)
         assertNull(days.first().change)
         assertTrue(days[1].connected)
         assertEquals("较上次记录 +30 MB", days[1].change)
@@ -50,7 +50,7 @@ class TrafficHistoryTest {
 
     @Test fun unitChangeIncludingRoundTripCannotProduceADelta() = with(TrafficFixture()) {
         listOf(point(17, "150"), point(18, "1", unit = "GB"), point(18, "200", 14), point(19, "0.5", unit = "GB")).forEach { history.history("a", it) }
-        val days = trafficDays(history.history("a")!!.points, today, 7)
+        val days = trafficDays(history.history("a")!!.points, today).takeLast(7)
         for (index in 1..2) {
             assertFalse(days[index].connected)
             assertEquals("单位变化，未计算变化", days[index].change)
@@ -65,7 +65,7 @@ class TrafficHistoryTest {
         assertNull(trafficPoint(BillingMetric("1", "Mb/s"), at(20)))
         assertNull(trafficPoint(null, at(20)))
         val points = listOf(point(20, "999999999999999999.123456789123"), point(21, "999999999999999999.123456789124"))
-        assertEquals("较上次记录 +0.000000000001 MB", trafficDays(points, today, 7)[4].change)
+        assertEquals("较上次记录 +0.000000000001 MB", trafficDays(points, today).takeLast(7)[4].change)
     }
 
     @Test fun shanghaiMidnightAcrossLeapDayYearAndWindowEdges() = with(TrafficFixture()) {
@@ -73,12 +73,12 @@ class TrafficHistoryTest {
         val first = trafficPoint(BillingMetric("0", "B"), atMidnight - 1)!!
         val second = trafficPoint(BillingMetric("1", "B"), atMidnight)!!
         assertEquals("2024-02-29", first.day)
-        val days = trafficDays(listOf(first, second), LocalDate.parse("2024-03-01"), 7)
+        val days = trafficDays(listOf(first, second), LocalDate.parse("2024-03-01"))
         assertEquals("跨月，未计算变化", days.last().change)
         assertFalse(days.last().connected)
         val reset = second.copy(fell = true)
-        val warning = trafficDays(listOf(first, reset), LocalDate.parse("2024-03-01"), 7).last().change!!
-        assertTrue(warning.contains("跨月")); assertTrue(warning.contains("回落"))
+        val warning = trafficDays(listOf(first, reset), LocalDate.parse("2024-03-01")).last().change!!
+        assertTrue(warning.contains("跨月"))
         today = LocalDate.parse("2027-01-05")
         for (offset in 30 downTo 0) {
             val date = today.minusDays(offset.toLong())
@@ -86,10 +86,10 @@ class TrafficHistoryTest {
         }
         val points = history.history("a")!!.points
         assertEquals(30, points.size)
-        val week = trafficDays(points, today, 7)
-        assertEquals(LocalDate.parse("2026-12-30"), week.first().day)
-        assertNull(week.first().change)
-        assertEquals("跨月，未计算变化", week[2].change)
+        val month = trafficDays(points, today)
+        assertEquals(LocalDate.parse("2026-12-07"), month.first().day)
+        assertNull(month.first().change)
+        assertEquals("跨月，未计算变化", month[25].change)
         today = today.plusDays(30)
         assertTrue(history.history("a")!!.points.isEmpty())
         assertNull(bytes)
@@ -125,7 +125,7 @@ class TrafficHistoryTest {
         assertEquals("22", history.history("a")!!.points.single().value)
         history.retain(setOf("b"))
         assertNull(history.history("a", point(22, "40")))
-        assertEquals("23", TrafficHistoryRepository(store, cipher) { today }.history("b")!!.points.single().value)
+        assertEquals("23", TrafficHistoryRepository(store, cipher) { at(today.dayOfMonth, 23) }.history("b")!!.points.single().value)
     }
 
     @Test fun accountMutationsRetireOnlyReplacedIdentityEvenWhenCleanupFails() = with(TrafficFixture()) {
@@ -150,5 +150,93 @@ class TrafficHistoryTest {
         assertNull(history.history(b.trafficId, point(22, "9")))
         history.history(changed.trafficId, point(21, "9"))
         accounts.reset(); assertNull(bytes)
+    }
+
+    @Test fun rollingSamplesAcrossMidnightExpirePreciselyAndDailyMarkersSurvive() = with(TrafficFixture()) {
+        var now = at(23)
+        val repo = TrafficHistoryRepository(store, cipher) { now }
+        val samples = listOf(point(22, "9", 11), point(22, "10"), point(22, "11", 23),
+            point(23, "2", 2), point(23, "12", 9), point(23, "13"))
+        for (p in samples) repo.history("a", p)
+        val raw = repo.history("a", point(23, "99", 10))!!.points
+        val recent = trafficWindow(raw, now, true)
+        assertEquals(listOf("10", "11", "2", "12", "13"), recent.map { it.point!!.value })
+        assertNull(recent.first().change)
+        assertFalse(recent[2].connected)
+        assertEquals("较上次记录 +10 MB", recent[3].change)
+        assertTrue(recent.last().connected)
+        assertEquals(4, trafficWindow(raw, now + 1, true).size)
+        assertEquals(4, trafficWindow(raw, now - 1, true).size)
+        now--
+        assertEquals(raw, repo.history("a", point(23, "40", 11))!!.points)
+        now += DAY_MS + 2
+        val daily = repo.history("a")!!.points
+        assertEquals(listOf("11", "13"), daily.map { it.value })
+        assertTrue(trafficWindow(daily, now, true).isEmpty())
+        assertTrue(trafficWindow(daily, now, false).filter { it.point != null }.last().point!!.fell)
+    }
+
+    @Test fun versionOneDailyReadingMigratesWithoutInventingSamples() = with(TrafficFixture()) {
+        val original = """{"schema":1,"accounts":{"a":[{"day":"2026-12-23","at":${at(23, 1)},"value":"2","unit":"MB"}]}}"""
+        bytes = cipher.encrypt(original.encodeToByteArray())
+        assertEquals(point(23, "2", 1), history.history("a")!!.points.single())
+        val sample = trafficPoint(BillingMetric("4", "MB"), at(23, 3), BillingMetric("16", "MB"))!!
+        history.history("a", sample)
+        val reopened = TrafficHistoryRepository(store, cipher) { at(23) }.history("a")!!.points
+        assertEquals(listOf(point(23, "2", 1), sample), reopened)
+        assertEquals(sample, trafficWindow(reopened, at(23), false).last().point)
+        assertEquals("16", reopened.last().available)
+    }
+
+    @Test fun timestampTiesUnitsMonthlyResetAndBoundedRetention() = with(TrafficFixture()) {
+        val now = at(23)
+        val first = point(23, "10", 1)
+        val second = point(23, "0.5", 2, "GB")
+        assertEquals(listOf(first), mergeTraffic(listOf(first), first.copy(value = "99"), now))
+        assertFalse(trafficWindow(listOf(first, second), now, true).last().connected)
+        val midnight = at(1, 0)
+        val pair = listOf(-1L, 0L).map { trafficPoint(BillingMetric("2", "GB"), midnight + it)!! }
+        assertEquals("跨月，未计算变化", trafficWindow(pair, midnight, true).last().change)
+        val points = (MAX_RECENT + 5 downTo 0).map { first.copy(at = now - it) }
+        assertEquals(points.takeLast(MAX_RECENT), trimTraffic(points, now))
+    }
+
+    @Test fun recentPaceOverridesMonthlyPaceAndUsesActualIntervalFromReading() = with(TrafficFixture()) {
+        val base = point(16, "100", 12)
+        val recent = point(23, "107", 12).copy(available = "8.5")
+        fun forecast(left: String) = trafficForecast(listOf(point(3, "0"), base, recent.copy(available = left)), at(23, 20))
+        assertEquals(true, forecast("8.5").enough)
+        assertEquals(false, forecast("8.499999999999").enough)
+        assertEquals("近期日均 1 MB · 预计还差 1.5 MB", forecast("7").detail)
+        assertEquals("近期日均 1 MB · 月底约剩 1.5 MB", forecast("10").detail)
+        assertEquals(false, trafficForecast(listOf(recent), at(23, 20)).enough)
+        assertTrue(trafficForecast(listOf(base, recent.copy(value = "100")), recent.at).detail.contains("日均 0 MB"))
+    }
+
+    @Test fun forecastUsesShanghaiLeapMonthAndResetsAtJanuaryFirst() = with(TrafficFixture()) {
+        today = LocalDate.parse("2024-02-29")
+        val p = point(29, "28", 0).copy(available = "1")
+        assertEquals("本月日均 1 MB · 月底约剩 0 MB", trafficForecast(listOf(p), p.at).detail)
+        assertNull(trafficForecast(listOf(p), p.at + DAY_MS).enough)
+        today = LocalDate.parse("2026-12-31")
+        val yearEnd = point(31, "61", 12).copy(available = "0.99")
+        assertEquals(false, trafficForecast(listOf(yearEnd), yearEnd.at).enough)
+        assertEquals("本月暂无记录", trafficForecast(listOf(yearEnd), yearEnd.at + DAY_MS / 2).title)
+        assertNull(trafficForecast(listOf(point(1, "0").copy(available = "3")), at(1)).enough)
+    }
+
+    @Test fun forecastHandlesUnavailableUnlimitedStaleAndBrokenCounters() = with(TrafficFixture()) {
+        val p = point(23, "44").copy(available = "10")
+        fun predict(last: TrafficPoint, now: Long = last.at) = trafficForecast(listOf(last), now)
+        assertNull(predict(p, at(24, 13)).enough)
+        assertNull(predict(p, at(23, 11)).enough)
+        assertNull(predict(p.copy(fell = true)).enough)
+        assertNull(predict(p.copy(unitChanged = true)).enough)
+        assertEquals(false, predict(p.copy(available = "0")).enough)
+        val metric = BillingMetric("44", "MB")
+        for (other in listOf(null, BillingMetric("12", "GB"), BillingMetric("-2", "MB"), BillingMetric("NaN", "MB"))) {
+            assertNull(predict(trafficPoint(metric, p.at, other)!!).enough)
+        }
+        assertEquals("本月不限量", predict(trafficPoint(metric, p.at, BillingMetric("不限量", ""))!!).title)
     }
 }
