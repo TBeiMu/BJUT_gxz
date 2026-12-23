@@ -128,6 +128,12 @@ private fun ForecastCard(forecast: TrafficForecast) {
             Text("每月 1 日重置", Modifier.weight(1f), style = type.bodySmall, color = gxz.inkSoft, textAlign = TextAlign.End)
         }
         Text(forecast.title, style = type.titleLarge)
+        forecast.dailyBudget?.let { budget ->
+            Text(buildAnnotatedString {
+                append(budget)
+                withStyle(type.bodySmall.copy(color = gxz.inkSoft).toSpanStyle()) { append("  含查询当天") }
+            }, style = type.titleMedium)
+        }
         Text(forecast.detail, style = type.bodyMedium, color = gxz.inkSoft)
     }
 }

@@ -32,6 +32,7 @@ data class BillingUiState(
     val devicesActionable: Boolean = true,
     val wifiReady: Boolean = false,
     val traffic: TrafficHistory? = null,
+    val resultDeadlineNanos: Long? = null,
 ) {
     override fun toString() = "BillingUiState(running=$running, data=<redacted>)"
 }
@@ -461,7 +462,14 @@ class BillingController(
     }
 
     private fun emit(next: BillingUiState) {
-        state = next.copy(traffic = trafficState, wifiReady = foreground && wifiObserved && wifi != null)
+        // Stamp a completed query only once. Async history/cache updates and rotation keep its deadline.
+        val deadline = when {
+            next.running || !next.queryFailed && next.message != "查询成功" -> null
+            state.running -> System.nanoTime() + 1_500_000_000L
+            else -> next.resultDeadlineNanos
+        }
+        state = next.copy(traffic = trafficState, wifiReady = foreground && wifiObserved && wifi != null,
+            resultDeadlineNanos = deadline)
         publish(state)
     }
 }

@@ -16,8 +16,8 @@ android {
         applicationId = "io.github.tbeimu.gongxiaozhu"
         minSdk = 31
         targetSdk = 36
-        versionCode = 47
-        versionName = "0.6.6"
+        versionCode = 48
+        versionName = "0.6.7"
         val releaseCertificate = rootProject.file("release-signing.sha256").readText().trim().lowercase()
         require(Regex("[a-f0-9]{64}").matches(releaseCertificate)) { "正式签名摘要格式错误" }
         buildConfigField("String", "RELEASE_CERT_SHA256", "\"$releaseCertificate\"")

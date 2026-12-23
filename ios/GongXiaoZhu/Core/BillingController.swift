@@ -16,6 +16,7 @@ extension AppState {
         billing = snapshot; billingCached = snapshot != nil; billingCanOffline = false
     }
     func cancelBilling() {
+        if billingStatus == "正在查询…" { billingStatus = "" }
         let session = billingSession; session?.transport.cancel(); billingTask?.cancel(); billingCanOffline = false; billingCaptcha = nil; billingCode = ""; billingPage = nil; billingPrefill = nil
         billingGeneration = UUID(); let generation = billingGeneration; billingBusy = false
         if let session { Task { await session.close(); if self.billingSession === session && self.billingGeneration == generation { self.billingSession = nil } } }
@@ -27,6 +28,7 @@ extension AppState {
     }
     func refreshBilling(web: Bool = false) {
         guard !billingBusy, accountError == nil, let id = accounts.defaultAccountID, network.ready, network.wifiAvailable else { return }
+        billingResultDeadline = nil
         automaticBillingUsed = true; billingBusy = true; billingCanOffline = false; billingStatus = "正在查询…"
         billingGeneration = UUID(); let generation = billingGeneration
         billingTask = Task {
@@ -54,6 +56,7 @@ extension AppState {
         guard active, billingGeneration == generation, billingSession === session, accountError == nil,
               let account = accounts.defaultAccount, account.id == id else { throw AppError.conflict }
         billing = result; billingCached = false; billingCanOffline = result.deviceError == nil; billingStatus = result.notice ?? "查询成功"
+        billingResultDeadline = result.notice == nil ? ContinuousClock.now.advanced(by: .milliseconds(1500)) : nil
         billingCaptcha = nil; billingCode = ""; billingPage = nil; billingPrefill = nil
         await billingCache.save(accountID: id, snapshot: result, lease: session.transport.lease)
         guard let point = TrafficPoint(result), billingGeneration == generation else { return }
@@ -62,16 +65,21 @@ extension AppState {
            session.transport.lease.isValid, !Task.isCancelled { trafficHistory = history }
     }
     func billingFailed(_ error: Error, id: String) async {
-        guard let session = billingSession, session.transport.lease.isValid, accounts.defaultAccountID == id else { return }
+        guard accounts.defaultAccountID == id, !Task.isCancelled else { return }
         billingCanOffline = false
-        if let issue = error as? BillingIssue {
+        if let session = billingSession, session.transport.lease.isValid, let issue = error as? BillingIssue {
             billingStatus = issue.localizedDescription
             if issue == .captcha || issue == .captchaRejected { billingCaptcha = await session.captchaImage(); billingCode = "" }
             if issue == .accountMismatch || issue == .expired { billing = nil; await billingCache.clear(); await session.close(); billingSession = nil }
-        } else { billingStatus = "查询失败" }
+        } else {
+            billingStatus = "查询失败"
+            billingResultDeadline = ContinuousClock.now.advanced(by: .milliseconds(1500))
+        }
     }
     func submitBillingPage(token: String, values: [String: String]) {
         guard !billingBusy, let session = billingSession, let id = accounts.defaultAccountID else { return }; billingBusy = true
+        billingResultDeadline = nil
+        billingStatus = "正在查询…"
         billingGeneration = UUID(); let generation = billingGeneration
         billingTask = Task {
             do {
@@ -89,6 +97,7 @@ extension AppState {
         guard billingCanOffline, !billingBusy, let session = billingSession, network.wifiAvailable else { return }
         let accountID = accounts.defaultAccountID
         autoSuppressed = true; await waitCampus(); guard session.transport.lease.isValid else { return }
+        billingResultDeadline = nil
         billingBusy = true; billingCanOffline = false; billingStatus = "正在注销设备…"; await billingCache.clear()
         do { try await session.offline(device); try session.transport.lease.requireValid(); billingStatus = "注销已确认，请刷新核对" }
         catch { if accounts.defaultAccountID == accountID { billingStatus = "注销未确认，请刷新核对" } }

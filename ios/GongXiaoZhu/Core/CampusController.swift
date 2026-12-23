@@ -270,12 +270,13 @@ extension AppState {
         await waitAccountTasks()
         do {
             accounts = try await accountStore.save(draft, original: original); accountError = nil
-            billing = nil; billingCanOffline = false; await billingCache.clear(); await loadTraffic()
+            billing = nil; billingCanOffline = false; billingStatus = ""; billingResultDeadline = nil
+            await billingCache.clear(); await loadTraffic()
             if let identity = schedule.identity { let lease = OperationLease(); accounts = (try? await accountStore.fillName(identity, lease: lease)) ?? accounts }
             accountEdit = nil; return true
         } catch { notify(error); return false }
     }
-    func deleteAccount(_ id: String) async { await waitAccountTasks(); do { accounts = try await accountStore.delete(id); billing = nil; await billingCache.clear(); await restoreBilling() } catch { notify(error) } }
-    func setDefault(_ id: String) async { clearCampusRetryContext(); await stopBilling(); do { accounts = try await accountStore.setDefault(id); billing = nil; billingStatus = ""; await billingCache.clear(); await loadTraffic() } catch { notify(error) } }
+    func deleteAccount(_ id: String) async { await waitAccountTasks(); do { accounts = try await accountStore.delete(id); billing = nil; billingStatus = ""; billingResultDeadline = nil; await billingCache.clear(); await restoreBilling() } catch { notify(error) } }
+    func setDefault(_ id: String) async { clearCampusRetryContext(); await stopBilling(); do { accounts = try await accountStore.setDefault(id); billing = nil; billingStatus = ""; billingResultDeadline = nil; await billingCache.clear(); await loadTraffic() } catch { notify(error) } }
     func saveSettings(_ settings: CampusSettings) async { guard !settingsSaving else { return }; settingsSaving = true; defer { settingsSaving = false }; clearCampusRetryContext(); await waitCampus(); cancelName(); await nameTask?.value; do { accounts = try await accountStore.settings(settings) } catch { notify(error) } }
 }

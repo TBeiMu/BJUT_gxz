@@ -140,6 +140,7 @@ class BillingUiTest {
         }
         compose.onNodeWithContentDescription("已用流量 14.85 GB", substring = true).assertExists()
         compose.onNodeWithText("月底预测").assertExists()
+        compose.onNodeWithText("每天可用", substring = true).assertExists()
         preview("light")
         compose.onNodeWithTag("traffic_plot_GB").performScrollTo().performTouchInput { swipeLeft() }
         compose.onNodeWithContentDescription("已用流量 10.20 GB", substring = true).assertExists()
@@ -150,6 +151,47 @@ class BillingUiTest {
         compose.onNodeWithText("近 30 天").performScrollTo().performClick()
         compose.onNodeWithContentDescription("已用流量 14.85 GB", substring = true).assertExists()
         compose.onNodeWithText("月底预测").assertExists()
+    }
+
+    @Test fun forecastReplacesBothResultsAfterDeadlineAndNeverMasksRequiredHints() {
+        val now = System.currentTimeMillis()
+        val sample = trafficPoint(BillingMetric("2", "GB"), now, BillingMetric("不限量", ""))!!
+        val history = TrafficHistory(account.trafficId, listOf(sample))
+        val billing = mutableStateOf(BillingUiState(message = "请登录查询", traffic = history))
+        compose.setContent { BillingPreviewTheme {
+            BillingScreen(AppUiState(data = data, loading = false, billing = billing.value), Modifier, {}, { error("offline") }, {})
+        } }
+        val header = compose.onNodeWithTag("billing_status")
+        val card = compose.onNodeWithTag("metric_已用流量")
+        val original = card.fetchSemanticsNode().boundsInRoot
+        header.assertTextEquals("本月不限量")
+        compose.mainClock.autoAdvance = false
+        try {
+            for (failed in listOf(false, true)) {
+                compose.runOnIdle {
+                    billing.value = billing.value.copy(message = if (failed) BillingProblem.CONNECTION.hint else "查询成功",
+                        queryFailed = failed, resultDeadlineNanos = System.nanoTime() + 1_500_000_000L)
+                }
+                compose.mainClock.advanceTimeBy(300)
+                header.assertTextEquals(if (failed) "查询失败" else "查询成功")
+                compose.mainClock.advanceTimeBy(1_400)
+                header.assertTextEquals("本月不限量")
+                assertEquals(original, card.fetchSemanticsNode().boundsInRoot)
+            }
+            compose.runOnIdle { billing.value = billing.value.copy(message = "查询成功", queryFailed = false,
+                resultDeadlineNanos = System.nanoTime() + 1_500_000_000L) }
+            compose.mainClock.advanceTimeBy(100)
+            compose.runOnIdle { billing.value = billing.value.copy(message = "正在查询", running = true, resultDeadlineNanos = null) }
+            compose.mainClock.advanceTimeBy(1_600)
+            header.assertTextEquals("正在查询")
+            compose.runOnIdle { billing.value = billing.value.copy(message = BillingProblem.CAPTCHA.hint, running = false) }
+            compose.mainClock.advanceTimeBy(2_000)
+            header.assertTextEquals(BillingProblem.CAPTCHA.hint)
+            compose.runOnIdle { billing.value = billing.value.copy(message = "查询成功", traffic = history.copy(owner = "other"),
+                resultDeadlineNanos = System.nanoTime() - 1L) }
+            compose.mainClock.advanceTimeByFrame()
+            header.assertTextEquals("暂无预测")
+        } finally { compose.mainClock.autoAdvance = true }
     }
 
     @Test fun trendDistinguishesFirstUseOlderRecordsAndStorageErrorAtLargeFont() {
@@ -372,7 +414,7 @@ class BillingUiTest {
             assertTrue(status.bottom <= bounds("metric_可用流量").first.y)
             val notices = listOf(true to "正在查询", true to "正在准备登录页", false to "查询完成") +
                 BillingProblem.entries.map { false to it.hint } + listOf(false to "已注销；账号不符，请重登",
-                    false to "已注销，刷新失败，请重查", false to "")
+                    false to "已注销，刷新失败，请重查", false to "预计31日用完", false to "预计够用到月底", false to "")
             for ((running, message) in notices) {
                 compose.runOnIdle { billing.value = billing.value.copy(running = running, message = message,
                     snapshot = if (message == "查询完成") snapshot else billing.value.snapshot) }

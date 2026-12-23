@@ -52,7 +52,7 @@ struct TrafficSheet: View {
                 } else { ProgressView("正在读取本机记录…") }
             }.padding(22).frame(maxWidth: 680)
         }
-        .presentationDetents([.height(620), .large]).presentationCornerRadius(30).presentationDragIndicator(.visible)
+        .presentationDetents([.height(650), .large]).presentationCornerRadius(30).presentationDragIndicator(.visible)
         .onChange(of: hourly) { _, _ in now = Date() }
         .onChange(of: history?.points.last?.at) { _, _ in now = Date() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in now = Date() }
@@ -79,6 +79,9 @@ struct TrafficSheet: View {
                 Text("每月 1 日重置").font(.footnote).foregroundStyle(.secondary)
             }
             Text(forecast.title).font(.title3.bold())
+            if let budget = forecast.dailyBudget {
+                Text(budget).font(.headline) + Text("  含查询当天").font(.footnote).foregroundColor(.secondary)
+            }
             Text(forecast.detail).font(.subheadline).foregroundStyle(.secondary)
         }.padding(16).background(LinearGradient(colors: [color.opacity(opacity), color.opacity(0.045)],
             startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 18))

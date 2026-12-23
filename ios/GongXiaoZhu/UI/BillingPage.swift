@@ -16,7 +16,7 @@ struct BillingPage: View {
                     Menu { ForEach(app.accounts.accounts) { account in Button(account.title) { Task { await app.setDefault(account.id) } } } } label: { HStack(spacing: 4) { Text(app.accounts.defaultAccount?.title ?? "未设置默认账号").lineLimit(2); Image(systemName: "chevron.down").font(.caption2) }.font(.subheadline).foregroundStyle(.primary) }.frame(maxWidth: .infinity, alignment: .leading)
                     ZStack(alignment: .topTrailing) {
                         HStack(alignment: .top, spacing: 4) { Color.clear.frame(width: 20, height: 20); ZStack(alignment: .topLeading) { ForEach(["刷新未确认，显示网页数据", "登录未确认，请重查或使用内置网页登录", "注销未确认，请刷新核对", "账号不符，请重新登录", "验证码未通过，请重填"], id: \.self) { Text($0).font(.subheadline).fixedSize(horizontal: false, vertical: true) } } }.frame(maxWidth: 180, alignment: .trailing).hidden().accessibilityHidden(true)
-                        HStack(alignment: .top, spacing: 4) { if app.billingBusy { BrandLoader(size: 20) }; Text(app.billingStatus).font(.subheadline).fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading) }.frame(maxWidth: 180, alignment: .trailing)
+                        HStack(alignment: .top, spacing: 4) { if app.billingBusy { BrandLoader(size: 20) }; BillingStatusText(owner: trafficOwner).font(.subheadline).fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading) }.frame(maxWidth: 180, alignment: .trailing)
                     }
                 }.frame(minHeight: 48, alignment: .top)
                 if let error = app.accountError { StorageNotice(module: "accounts", text: error) }
@@ -70,5 +70,32 @@ struct BillingPage: View {
             .onAppear { app.runAutomatic() }
             .confirmationDialog("选择要注销的设备", isPresented: $choosingDevice, titleVisibility: .visible) { ForEach(app.billing?.devices ?? []) { item in Button(item.address.isEmpty ? item.mac : item.address) { device = item } } }
             .confirmationDialog("确认注销这台在线设备？", isPresented: Binding(get: { device != nil }, set: { if !$0 { device = nil } }), titleVisibility: .visible, presenting: device) { selected in Button("确认注销设备", role: .destructive) { Task { await app.offlineDevice(selected) }; device = nil } } message: { _ in Text("这会使选中的设备下线。注销后不会自动重新认证。") }
+    }
+}
+
+
+private struct BillingStatusText: View {
+    @Environment(AppState.self) private var app
+    @State private var expired: ContinuousClock.Instant?
+    let owner: String?
+
+    var body: some View {
+        let deadline = app.billingResultDeadline
+        let result = app.billingStatus == "查询成功" || app.billingStatus == "查询失败"
+        let ready = deadline.map { expired == $0 || ContinuousClock.now >= $0 } ?? false
+        Group {
+            if let owner, !app.billingBusy, app.billingCaptcha == nil, app.billingPage == nil,
+               app.billingStatus.isEmpty || (result && ready) {
+                if let history = app.trafficHistory, history.owner == owner, history.warning == nil, !history.points.isEmpty {
+                    TimelineView(.everyMinute) { _ in
+                        Text(TrafficForecast.estimate(history.points, now: Date()).summary)
+                    }
+                } else { Text(result ? "暂无预测" : "") }
+            } else { Text(app.billingStatus) }
+        }.task(id: deadline) {
+            guard let deadline else { return }
+            do { try await ContinuousClock().sleep(until: deadline) } catch { return }
+            if app.billingResultDeadline == deadline { expired = deadline }
+        }
     }
 }

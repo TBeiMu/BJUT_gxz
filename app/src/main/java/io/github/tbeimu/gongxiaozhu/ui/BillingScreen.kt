@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,8 +63,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import io.github.tbeimu.gongxiaozhu.billing.BillingMetric
+import io.github.tbeimu.gongxiaozhu.billing.BillingUiState
+import io.github.tbeimu.gongxiaozhu.billing.trafficForecast
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -125,7 +129,7 @@ internal fun BillingScreen(state: AppUiState, modifier: Modifier, onAccounts: ()
     Column(modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         BillingHeader(state.data.defaultAccount?.let { "${it.label} · ${maskUsername(it.username)}" } ?: "未添加校园网账号",
-            if (billing.queryFailed) "查询失败" else billing.message, billing.running, Modifier.parallaxHeader(scroll))
+            billingStatusText(billing, owner), billing.running, Modifier.parallaxHeader(scroll))
         // The four figures arrive as a Z: left to right, then the next row.
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MetricCard("已用流量", metrics["已用流量"], AppGlyph.TREND, waiting,
@@ -202,6 +206,28 @@ internal fun BillingScreen(state: AppUiState, modifier: Modifier, onAccounts: ()
             LineGlyph(AppGlyph.EXTERNAL, Modifier.size(15.dp))
         }
     }
+}
+
+@Composable
+private fun billingStatusText(billing: BillingUiState, owner: String?): String {
+    val raw = if (billing.queryFailed) "查询失败" else billing.message
+    if (owner == null || billing.running || billing.webPage != null || billing.captcha != null || billing.confirmation != null) return raw
+    val result = billing.queryFailed || raw == "查询成功"
+    if (result) {
+        val deadline = billing.resultDeadlineNanos ?: return raw
+        var elapsed by remember(deadline) { mutableStateOf(System.nanoTime() >= deadline) }
+        LaunchedEffect(deadline) {
+            val remaining = deadline - System.nanoTime()
+            if (remaining > 0) delay((remaining + 999_999L) / 1_000_000L)
+            elapsed = true
+        }
+        if (!elapsed) return raw
+    } else if (raw.isNotEmpty() && raw != "请登录查询") return raw
+
+    val history = billing.traffic?.takeIf { it.owner == owner && it.warning == null }
+    if (history == null || history.points.isEmpty()) return if (result) "暂无预测" else raw
+    val moment by rememberForegroundMoment(::shanghaiNow)
+    return remember(history, moment) { trafficForecast(history.points, System.currentTimeMillis()).summary }
 }
 
 @Composable

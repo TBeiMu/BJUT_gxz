@@ -239,4 +239,44 @@ class TrafficHistoryTest {
         }
         assertEquals("本月不限量", predict(trafficPoint(metric, p.at, BillingMetric("不限量", ""))!!).title)
     }
+
+    @Test fun dailyBudgetCountsQueryDateRoundsDownAndIsIndependentOfForecastConfidence() = with(TrafficFixture()) {
+        fun daily(day: Int, left: String, hour: Int = 12): String? {
+            val sample = point(day, "2", hour, "GB").copy(available = left)
+            return trafficForecast(listOf(sample), sample.at).dailyBudget
+        }
+        assertEquals("每天可用 1.11 GB", daily(23, "10", 23))
+        assertEquals("每天可用 0.32 GB", daily(1, "10"))
+        assertEquals("每天可用 10 GB", daily(31, "10", 23))
+        assertEquals("每天可用 <0.01 GB", daily(31, "0.001"))
+        assertEquals("每天可用 0 GB", daily(23, "0"))
+        assertNull(daily(23, "不限量"))
+        today = LocalDate.parse("2024-02-28")
+        assertEquals("每天可用 1.5 GB", daily(28, "3"))
+        val sample = point(28, "2", 23, "GB").copy(available = "3")
+        assertEquals("每天可用 1.5 GB", trafficForecast(listOf(sample), at(29, 7)).dailyBudget)
+        assertNull(trafficForecast(listOf(sample), at(29, 23) + 1).dailyBudget)
+        today = LocalDate.parse("2025-02-28")
+        assertEquals("每天可用 3 GB", daily(28, "3"))
+    }
+
+    @Test fun exhaustionUsesUnroundedRateAndShanghaiMidnightIncludingExactReset() = with(TrafficFixture()) {
+        val earlier = point(16, "30")
+        val latest = point(23, "37")
+        fun forecast(left: String, now: Long = latest.at) = trafficForecast(listOf(earlier, latest.copy(available = left)), now)
+        assertEquals("预计 26 日用完", forecast("2.5").title)
+        assertEquals("预计26日用完", forecast("2.5").summary)
+        assertEquals("预计25日用完", forecast("2.499999999999").summary)
+        assertEquals("预计31日用完", forecast("8.499999999999").summary)
+        assertEquals("预计够用到月底", forecast("8.5").summary)
+        assertEquals("预计已于 23 日用完", forecast("0.25", at(23, 19)).title)
+        assertEquals("预计已用完", forecast("0.25", at(23, 19)).summary)
+        assertEquals("流量已用完", forecast("0").summary)
+        assertEquals("本月不限量", forecast("不限量").summary)
+        assertEquals("请刷新资费", forecast("8.5", at(24, 13)).summary)
+        assertEquals("预计够用到月底", trafficForecast(listOf(earlier, latest.copy(value = "30", available = "1")), latest.at).summary)
+        assertNull(trafficForecast(listOf(latest), latest.at).dailyBudget)
+        val monthOnly = point(10, "9", 0).copy(available = "2.5")
+        assertEquals("预计12日用完", trafficForecast(listOf(monthOnly), monthOnly.at).summary)
+    }
 }

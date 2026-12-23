@@ -116,19 +116,32 @@ struct TrafficForecast {
     let title: String
     let detail: String
     var enough: Bool?
+    var dailyBudget: String?
+    var shortTitle: String?
+    var summary: String { shortTitle ?? title }
 
     static func estimate(_ points: [TrafficPoint], now: Date) -> Self {
         let month = ShanghaiClock.calendar.dateInterval(of: .month, for: now)!
         let current = points.filter { $0.at >= month.start && $0.at <= now }
         guard let last = current.last else { return Self(title: "本月暂无记录", detail: "每月 1 日重置，查询资费后可估算。") }
         guard now.timeIntervalSince(last.at) <= TrafficPoint.dayLength else {
-            return Self(title: "需要更新读数", detail: "上次查询已超过 24 小时，请刷新资费。")
+            return Self(title: "需要更新读数", detail: "上次查询已超过 24 小时，请刷新资费。", shortTitle: "请刷新资费")
         }
         if last.available == "不限量" { return Self(title: "本月不限量", detail: "学校显示可用流量不限量。", enough: true) }
         guard let raw = last.available, let left = Decimal(string: raw, locale: Locale(identifier: "en_US_POSIX")) else {
             return Self(title: "暂时无法预测", detail: "需要同次查询中单位一致的已用和可用流量。")
         }
-        if left == 0 { return Self(title: "可用流量已用完", detail: "每月 1 日重置。", enough: false) }
+        let calendar = ShanghaiClock.calendar
+        let queryDay = calendar.startOfDay(for: last.at)
+        let daysLeft = calendar.dateComponents([.day], from: queryDay, to: month.end).day!
+        var share = left / Decimal(daysLeft)
+        var allowance = Decimal()
+        NSDecimalRound(&allowance, &share, 2, .down)
+        let amount = left > 0 && allowance == 0 ? "<0.01" : NSDecimalNumber(decimal: allowance).stringValue
+        let budget = "每天可用 " + amount + " " + last.unit
+        if left == 0 {
+            return Self(title: "可用流量已用完", detail: "每月 1 日重置。", enough: false, dailyBudget: budget, shortTitle: "流量已用完")
+        }
         var daily: [TrafficPoint] = []
         for p in current {
             if daily.last?.day == p.day { daily.removeLast() }
@@ -144,7 +157,7 @@ struct TrafficForecast {
             return seconds >= TrafficPoint.dayLength && seconds <= 7 * TrafficPoint.dayLength
         }
         if base == nil && (boundary != nil || last.at.timeIntervalSince(month.start) < TrafficPoint.dayLength) {
-            return Self(title: "正在积累数据", detail: "积累满 24 小时的用量后，请再查一次资费。")
+            return Self(title: "正在积累数据", detail: "积累满 24 小时的用量后，请再查一次资费。", dailyBudget: budget)
         }
         let span = Decimal(last.at.timeIntervalSince(base?.at ?? month.start))
         let used = last.amount - (base?.amount ?? 0)
@@ -155,7 +168,15 @@ struct TrafficForecast {
         let margin = abs(balance) / span
         let outcome = enough ? "月底约剩" : "预计还差"
         let detail = "\(basis)日均 \(pretty(rate)) \(last.unit) · \(outcome) \(pretty(margin)) \(last.unit)"
-        return Self(title: enough ? "预计能用到月底" : "预计月底前用完", detail: detail, enough: enough)
+        if enough {
+            return Self(title: "预计能用到月底", detail: detail, enough: true, dailyBudget: budget, shortTitle: "预计够用到月底")
+        }
+        let seconds = NSDecimalNumber(decimal: left * span / used).doubleValue
+        let exhaustion = min(last.at.addingTimeInterval(seconds), month.end.addingTimeInterval(-0.001))
+        let day = String(calendar.component(.day, from: exhaustion))
+        let title = exhaustion <= now ? "预计已于 " + day + " 日用完" : "预计 " + day + " 日用完"
+        let summary = exhaustion <= now ? "预计已用完" : "预计" + day + "日用完"
+        return Self(title: title, detail: detail, enough: false, dailyBudget: budget, shortTitle: summary)
     }
     private static func pretty(_ value: Decimal) -> String {
         if value > 0 && value < 0.01 { return "<0.01" }

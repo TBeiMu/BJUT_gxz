@@ -106,6 +106,34 @@ class BillingRetainedControllerTest {
         do { io.drain(); runCurrent() } while (io.pending)
     }
 
+    @Test fun resultDeadlineOnlyStartsOnCompletionAndSurvivesLateHistory() = runTest {
+        val io = QueuedIo()
+        val f = TrafficFixture()
+        val h = Harness(backgroundScope, Cache(), io, f.history) { f.at(23) }
+        val session = Session()
+        h.configure(session); settle(io)
+        assertNull(h.state.resultDeadlineNanos)
+        val before = System.nanoTime()
+        h.controller.query(); runCurrent()
+        val until = h.state.resultDeadlineNanos!!
+        assertTrue(until in (before + 1_500_000_000L)..(System.nanoTime() + 1_500_000_000L))
+        settle(io)
+        assertEquals(until, h.state.resultDeadlineNanos)
+        h.controller.query()
+        assertNull(h.state.resultDeadlineNanos)
+        session.response = { throw BillingException(BillingProblem.CONNECTION) }
+        settle(io)
+        assertTrue(h.state.queryFailed)
+        assertTrue(h.state.resultDeadlineNanos!! > until)
+        session.response = { throw BillingException(BillingProblem.CAPTCHA) }
+        h.controller.query(); settle(io)
+        assertNull(h.state.resultDeadlineNanos)
+        assertEquals(BillingProblem.CAPTCHA.hint, h.state.message)
+        h.controller.accountChanged("account-b"); settle(io)
+        assertNull(h.state.resultDeadlineNanos)
+        assertTrue(h.state.traffic!!.points.isEmpty())
+    }
+
     @Test fun trendSamplesFreshAcceptedReadingsOnlyAndNeverRestoresDeviceActions() = runTest {
         val f = TrafficFixture()
         var day = 17

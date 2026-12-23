@@ -69,6 +69,7 @@ struct CampusMobileDataRetryContext: Sendable {
     var billing: BillingSnapshot?
     var billingBusy = false
     var billingStatus = ""
+    var billingResultDeadline: ContinuousClock.Instant?
     var billingCached = false
     var billingCanOffline = false
     var billingCaptcha: Data?
@@ -225,7 +226,7 @@ struct CampusMobileDataRetryContext: Sendable {
     func resetStorage(_ module: String) async {
         do {
             switch module {
-            case "accounts": await waitAccountTasks(); accounts = try await accountStore.reset(); accountError = nil; billing = nil; trafficHistory = nil; await billingCache.clear()
+            case "accounts": await waitAccountTasks(); accounts = try await accountStore.reset(); accountError = nil; billing = nil; billingStatus = ""; billingResultDeadline = nil; trafficHistory = nil; await billingCache.clear()
             case "schedule": pauseImport(); await importTask?.value; schedule = try await scheduleStore.reset(); scheduleError = nil
             case "academic": cancelAcademic(); await academicTask?.value; try await credentialStore.reset(); academic = try await academicStore.reset(); academicError = nil; credentialError = false; credentialPresent = false
             default: return
