@@ -22,7 +22,8 @@ sealed interface WifiObservation {
 /** Shared account repository and a bounded authentication lifetime, independent of the UI. */
 class CampusLoginRuntime private constructor(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    val accounts = createAccountRepository(context)
+    val trafficHistory = io.github.tbeimu.gongxiaozhu.billing.createTrafficHistory(context)
+    val accounts = createAccountRepository(context, trafficHistory::retain)
     val billingCache = io.github.tbeimu.gongxiaozhu.billing.createBillingCacheRepository(context)
     val scheduleImport = io.github.tbeimu.gongxiaozhu.schedule.ScheduleImportRuntime.get(context)
     val academic = io.github.tbeimu.gongxiaozhu.academic.AcademicController(scope,

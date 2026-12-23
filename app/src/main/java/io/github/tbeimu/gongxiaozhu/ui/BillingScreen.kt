@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import androidx.core.net.toUri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -94,7 +96,12 @@ internal fun BillingScreen(state: AppUiState, modifier: Modifier, onAccounts: ()
         }
     }
     var choosingDevice by remember(billing.snapshot?.devices, billing.devicesActionable) { mutableStateOf(false) }
-    ReportDialogVisibility(choosingDevice, onDialogVisibilityChanged)
+    val owner = state.data.defaultAccount?.trafficId?.takeUnless { state.loading || state.storageBlocked }
+    var showingTraffic by remember(owner, billing.offerWeb, billing.webPage) { mutableStateOf(false) }
+    ReportDialogVisibility(choosingDevice || showingTraffic, onDialogVisibilityChanged)
+    if (showingTraffic && owner != null) {
+        TrafficDialog(billing.traffic?.takeIf { it.owner == owner }) { showingTraffic = false }
+    }
     val context = LocalContext.current
     val palette = gxz
     val quietBorder = BorderStroke(1.dp, palette.ink.copy(alpha = .16f))
@@ -121,7 +128,9 @@ internal fun BillingScreen(state: AppUiState, modifier: Modifier, onAccounts: ()
             if (billing.queryFailed) "查询失败" else billing.message, billing.running, Modifier.parallaxHeader(scroll))
         // The four figures arrive as a Z: left to right, then the next row.
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            MetricCard("已用流量", metrics["已用流量"], AppGlyph.TRAFFIC, waiting, Modifier.weight(1f).fillMaxHeight().entrance(40, fromScale = .96f))
+            MetricCard("已用流量", metrics["已用流量"], AppGlyph.TREND, waiting,
+                Modifier.weight(1f).fillMaxHeight().entrance(40, fromScale = .96f),
+                onClick = if (owner != null) ({ showingTraffic = true }) else null)
             MetricCard("可用流量", metrics["可用流量"], AppGlyph.GAUGE, waiting,
                 Modifier.weight(1f).fillMaxHeight().entrance(40 + Motion.STAGGER, fromScale = .96f))
         }
@@ -233,7 +242,8 @@ private fun Hint(text: String, color: Color) {
 
 /** One figure from the school: label, large value, unit. A missing value stays a dash, never a made-up zero. */
 @Composable
-private fun MetricCard(label: String, metric: BillingMetric?, glyph: AppGlyph, waiting: Boolean, modifier: Modifier) {
+private fun MetricCard(label: String, metric: BillingMetric?, glyph: AppGlyph, waiting: Boolean,
+    modifier: Modifier, onClick: (() -> Unit)? = null) {
     val palette = gxz
     val valueStyle = LocalTextStyle.current.merge(MaterialTheme.typography.headlineMedium).copy(fontFeatureSettings = "tnum")
     val unitStyle = LocalTextStyle.current.merge(MaterialTheme.typography.labelMedium)
@@ -241,6 +251,7 @@ private fun MetricCard(label: String, metric: BillingMetric?, glyph: AppGlyph, w
     val valueHeight = with(LocalDensity.current) { measurer.measure("未设置 0123—", valueStyle, maxLines = 1).size.height.toDp() }
     val unitHeight = with(LocalDensity.current) { measurer.measure("MB 元", unitStyle, maxLines = 1).size.height.toDp() }
     Column(modifier.heightIn(min = 124.dp).testTag("metric_$label").glass(palette)
+        .then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "查看流量趋势", onClick = onClick))
         .shimmer(waiting, Color.White.copy(alpha = if (palette.dark) .07f else .5f)).padding(16.dp),
         verticalArrangement = Arrangement.SpaceBetween) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

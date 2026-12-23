@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 
 internal enum class AppGlyph {
     CALENDAR, PERSON, WIFI, IMAGE, DOWNLOAD, INFO, BACK, CHEVRON, WEEKS,
-    REFRESH, TRAFFIC, GAUGE, SHIELD, COIN, DEVICE, CHECK, EXTERNAL, PLUS, WALLET, GRID, BUS, EXAM, GRADES, LOCATION, SWAP, SPARKLES
+    REFRESH, TREND, TRAFFIC, GAUGE, SHIELD, COIN, DEVICE, CHECK, EXTERNAL, PLUS, WALLET, GRID, BUS, EXAM, GRADES, LOCATION, SWAP, SPARKLES
 }
 
 /** One 24-unit pen for every icon: round caps, round joins, the same weight. */
@@ -95,6 +95,7 @@ internal fun LineGlyph(glyph: AppGlyph, modifier: Modifier = Modifier, tint: Col
                 AppGlyph.WEEKS -> for (y in listOf(6.5f, 12f, 17.5f)) { dot(4.5f, y); poly(9f, y, 20f, y) }
                 AppGlyph.REFRESH -> { arc(12f, 12f, 8.5f, 0f, 312f); poly(17.7f, 5.7f, 20.5f, 8.2f)
                     poly(20.5f, 3.5f, 20.5f, 8.2f, 15.8f, 8.2f) }
+                AppGlyph.TREND -> { poly(3f, 4f, 3f, 20f, 21f, 20f); poly(6f, 14f, 11f, 9f, 15f, 12f, 21f, 5f) }
                 AppGlyph.TRAFFIC -> { poly(8f, 19f, 8f, 5f); poly(4.5f, 8.5f, 8f, 5f, 11.5f, 8.5f)
                     poly(16f, 5f, 16f, 19f); poly(12.5f, 15.5f, 16f, 19f, 19.5f, 15.5f) }
                 AppGlyph.GAUGE -> { arc(12f, 13.5f, 8.8f, 150f, 240f); poly(12f, 13.5f, 15.6f, 8.8f); dot(12f, 13.5f, 1.3f) }

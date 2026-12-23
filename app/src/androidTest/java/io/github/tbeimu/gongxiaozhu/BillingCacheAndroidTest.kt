@@ -90,6 +90,22 @@ class BillingCacheAndroidTest {
         device.copy(sessionId = "cached-device-$index")
     }))
 
+    @Test fun trafficHistoryUsesItsOwnKeystoreFileAndSurvivesReopen() {
+        val key = fixtureKey("traffic")
+        fun reopen() = io.github.tbeimu.gongxiaozhu.billing.TrafficHistoryRepository(
+            AndroidVaultStore(context, "billing-traffic.vault"), AesGcmVaultCipher(key))
+        val point = io.github.tbeimu.gongxiaozhu.billing.trafficPoint(BillingMetric("0.250", "GB"), System.currentTimeMillis())!!
+        val store = reopen()
+        store.retain(setOf("fake-traffic-owner"))
+        assertEquals(point, store.history("fake-traffic-owner", point)!!.points.single())
+        val file = File(directory, "billing-traffic.vault")
+        assertTrue(file.canonicalPath.startsWith(base.noBackupFilesDir.canonicalPath + File.separator))
+        assertFalse(file.readBytes().decodeToString().contains("fake-traffic-owner"))
+        assertEquals(point, reopen().history("fake-traffic-owner")!!.points.single())
+        assertFalse(cacheFile().exists())
+        store.retain(emptySet()); assertFalse(file.exists())
+    }
+
     @Test fun factoryKeepsOneLatestBoundedEncryptedFileAcrossRepositoryRecreation() {
         val first = sample(); val second = sample("fictional-cache-account-b", 2000)
         val repository = createBillingCacheRepository(context)

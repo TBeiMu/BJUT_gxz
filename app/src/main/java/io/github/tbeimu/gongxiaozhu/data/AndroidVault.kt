@@ -70,7 +70,7 @@ class AndroidVaultStore(context: Context, filename: String = "accounts.vault") :
     }
 }
 
-fun createAccountRepository(context: Context): AccountRepository = AccountRepository(
+fun createAccountRepository(context: Context, retainTraffic: (Set<String>) -> Unit = {}): AccountRepository = AccountRepository(
     AndroidVaultStore(context.applicationContext), AesGcmVaultCipher(AndroidVaultKeySource()),
-    currentVersionCode = io.github.tbeimu.gongxiaozhu.BuildConfig.VERSION_CODE,
+    currentVersionCode = io.github.tbeimu.gongxiaozhu.BuildConfig.VERSION_CODE, retainTraffic = retainTraffic,
 )

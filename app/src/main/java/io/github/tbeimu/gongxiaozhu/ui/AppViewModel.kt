@@ -120,7 +120,7 @@ class AppViewModel(private val runtime: CampusLoginRuntime) : ViewModel() {
             mutable.update { it.copy(storageBlocked = true, editor = null, editorDraft = null, discardAccountChanges = false, editorError = null) }
         },
         beforeOffline = loginController::deviceOfflineRequested,
-        awaitLoginStopped = loginController::awaitStopped, cache = runtime.billingCache)
+        awaitLoginStopped = loginController::awaitStopped, cache = runtime.billingCache, traffic = runtime.trafficHistory)
 
     init {
         viewModelScope.launch { academicController.state.collect { academic -> mutable.update { it.copy(academic = academic) } } }
@@ -141,7 +141,8 @@ class AppViewModel(private val runtime: CampusLoginRuntime) : ViewModel() {
         viewModelScope.launch {
             state.collect {
                 if (it.loading) billingController.accountsLoading()
-                else billingController.accountChanged(if (it.storageBlocked) null else it.data.defaultAccountId)
+                else billingController.accountChanged(if (it.storageBlocked) null else it.data.defaultAccountId,
+                    trafficId = if (it.storageBlocked) null else it.data.defaultAccount?.trafficId)
                 if (!it.loading) loginController.configure(ready = !it.storageBlocked,
                     automatic = it.data.settings.autoLogin && it.data.defaultAccount != null,
                     mode = it.data.settings.networkMode, accountId = it.data.defaultAccountId)
@@ -278,7 +279,8 @@ class AppViewModel(private val runtime: CampusLoginRuntime) : ViewModel() {
         action: () -> AccountState,
     ) {
         if (state.value.busy || (state.value.storageBlocked && !recovery)) return
-        if (accountChange) billingController.accountChanged(state.value.data.defaultAccountId, force = true)
+        if (accountChange) billingController.accountChanged(state.value.data.defaultAccountId, force = true,
+            trafficId = state.value.data.defaultAccount?.trafficId)
         mutable.update { it.copy(busy = true, editorError = null) }
         viewModelScope.launch {
             try {

@@ -2,13 +2,21 @@ import Foundation
 
 actor AccountRepository {
     private let file = VaultFile(name: "accounts.vault", keyName: "accounts.v1", limit: 1024 * 1024)
+    private let traffic = TrafficStore()
     private var value: AccountData?
+    private func owners(_ data: AccountData) -> Set<String> { Set(data.accounts.map(\.trafficID)) }
+
+    func trafficHistory(_ owner: String, new: TrafficPoint? = nil, lease: OperationLease? = nil) -> TrafficHistory? {
+        guard let data = value, data.defaultAccount?.trafficID == owner, !Task.isCancelled, lease?.isValid != false else { return nil }
+        return traffic.update(owners: owners(data), owner: owner, new: new, lease: lease)
+    }
     private var encoded: Data?
     func load() throws -> AccountData {
         value = nil
         let bytes = try file.read()
         let data = try bytes.map { try ModelCoding.decode(AccountData.self, $0) } ?? AccountData()
         try validate(data); value = data; encoded = bytes
+        traffic.update(owners: owners(data))
         return data
     }
     private func validate(_ data: AccountData) throws {
@@ -31,6 +39,7 @@ actor AccountRepository {
         let bytes = try ModelCoding.encode(next)
         guard try file.read() == encoded else { throw AppError.conflict }
         try lease?.requireValid(); try file.save(bytes)
+        if let old = value, owners(old) != owners(next) { traffic.update(owners: owners(next)) }
         encoded = bytes; value = next
         return next
     }
@@ -39,6 +48,9 @@ actor AccountRepository {
         if let original, next.accounts.first(where: { $0.id == original.id }) != original { throw AppError.conflict }
         var account = draft
         account.username = draft.username.trimmed
+        if let original {
+            account.historyID = original.username == account.username ? original.historyID : UUID().uuidString
+        } else { account.historyID = nil }
         account.label = draft.label.trimmed.isEmpty ? account.username : draft.label.trimmed
         guard !account.username.isEmpty, !account.password.isEmpty, account.username.count <= 128,
               account.label.count <= 80, account.password.count <= 256 else { throw AppError.validation("请填写有效账号和密码，备注最多 80 字") }
@@ -91,7 +103,7 @@ actor AccountRepository {
             throw AppError.storage
         }
     }
-    func reset() throws -> AccountData { try file.reset(); value = AccountData(); encoded = nil; return value! }
+    func reset() throws -> AccountData { try file.reset(); traffic.reset(); value = AccountData(); encoded = nil; return value! }
 }
 
 struct DisplaySchedule: Sendable {
@@ -475,7 +487,7 @@ actor BillingCacheRepository {
               snapshot.devices.allSatisfy({ $0.address.count <= 128 && $0.mac.count <= 64 && $0.loginTime.count <= 128 && $0.duration.count <= 128 && $0.traffic.count <= 128 }) else { return }
         var sanitized = snapshot
         sanitized.devices = snapshot.devices.enumerated().map { index, device in var device = device; device.id = "cached-device-\(index)"; return device }
-        sanitized.notice = nil; sanitized.deviceError = snapshot.deviceError == nil ? nil : "在线设备读取失败，请重新查询"
+        sanitized.sessionExpired = nil; sanitized.notice = nil; sanitized.deviceError = snapshot.deviceError == nil ? nil : "在线设备读取失败，请重新查询"
         guard let bytes = try? ModelCoding.encode(BillingCache(accountID: accountID, snapshot: sanitized)), lease.isValid else { return }
         try? file.save(bytes)
     }

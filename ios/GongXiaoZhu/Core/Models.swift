@@ -2,8 +2,8 @@ import Foundation
 
 enum AppInfo {
     static let name = "工小助"
-    static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.5"
-    static let build = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "46") ?? 46
+    static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.6"
+    static let build = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "47") ?? 47
     static let repository = URL(string: "https://github.com/TBeiMu/BJUT_gxz")!
 }
 
@@ -56,6 +56,9 @@ struct CampusAccount: Codable, Equatable, Identifiable, Sendable, CustomStringCo
     var username = ""
     var password = ""
     var customLabel = false
+    // Old vaults implicitly use the original local account ID.
+    var historyID: String?
+    var trafficID: String { historyID ?? id }
     var nameLookupVersion = 0
     var nameLookupPending = false
     var canFillName: Bool { !customLabel && (label.isEmpty || label == username) }
@@ -204,6 +207,7 @@ struct BillingSnapshot: Codable, Equatable, Sendable {
     var deviceError: String?
     var notice: String?
     var queriedAt: Date
+    var sessionExpired: Bool?
     func metric(_ key: String) -> BillingMetric { metrics.first { $0.key == key } ?? BillingMetric(key: key, value: "未获取") }
 }
 struct BillingCache: Codable, Equatable, Sendable {

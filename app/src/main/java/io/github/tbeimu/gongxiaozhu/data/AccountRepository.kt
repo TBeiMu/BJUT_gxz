@@ -14,7 +14,8 @@ interface VaultStore {
 
 /** All state is published only after an encrypted atomic write succeeds. */
 class AccountRepository(private val store: VaultStore, private val cipher: VaultCipher,
-    private val currentVersionCode: Int = 1) {
+    private val currentVersionCode: Int = 1,
+    private val retainTraffic: (Set<String>) -> Unit = {}) {
     init { require(currentVersionCode > 0) }
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private var vault: VaultData? = null
@@ -40,6 +41,7 @@ class AccountRepository(private val store: VaultStore, private val cipher: Vault
             validateVault(loaded)
             vault = loaded
             hasPersistedVault = bytes != null
+            retainTraffic(loaded.trafficIds())
             publish(loaded)
         }
     }
@@ -66,8 +68,15 @@ class AccountRepository(private val store: VaultStore, private val cipher: Vault
             else true
         val pending = if (previous == null) draft.label.isBlank() else previous.hasNameLookupOpportunity() &&
             previous.username == username && previous.password == draft.password && custom != true
-        val saved = SavedAccount(draft.id ?: UUID.randomUUID().toString(), label, username, draft.password, custom, pending,
-            maxOf(previous?.nameLookupVersionCode ?: 0, currentVersionCode))
+        val id = draft.id ?: UUID.randomUUID().toString()
+        // A changed login starts a distinct history even if old archive cleanup fails.
+        val trafficId = when {
+            previous == null -> id
+            previous.username == username -> previous.trafficId
+            else -> UUID.randomUUID().toString()
+        }
+        val saved = SavedAccount(id, label, username, draft.password, custom, pending,
+            maxOf(previous?.nameLookupVersionCode ?: 0, currentVersionCode), trafficId)
         val accounts = if (draft.id == null) current.accounts + saved else current.accounts.map {
             if (it.id == draft.id) saved else it
         }
@@ -155,6 +164,7 @@ class AccountRepository(private val store: VaultStore, private val cipher: Vault
         mutable.value = null
         store.clear()
         cipher.clearKey()
+        retainTraffic(emptySet())
         vault = VaultData()
         publish(requireLoaded())
     }
@@ -185,6 +195,7 @@ class AccountRepository(private val store: VaultStore, private val cipher: Vault
         } finally {
             plaintext.fill(0)
         }
+        if (vault?.trafficIds() != next.trafficIds()) retainTraffic(next.trafficIds())
         vault = next
         hasPersistedVault = true
         return publish(next)
@@ -224,8 +235,10 @@ class AccountRepository(private val store: VaultStore, private val cipher: Vault
         (nameLookupVersionCode < currentVersionCode ||
             (nameLookupVersionCode == currentVersionCode && nameLookupPending))
 
+    private fun VaultData.trafficIds() = accounts.mapTo(mutableSetOf()) { it.trafficId }
+
     private fun VaultData.summary() = AccountState(
-        accounts.map { AccountSummary(it.id, it.label, it.username, it.canFillName, it.hasNameLookupOpportunity()) }, defaultAccountId, settings,
+        accounts.map { AccountSummary(it.id, it.label, it.username, it.canFillName, it.hasNameLookupOpportunity(), it.trafficId) }, defaultAccountId, settings,
     )
 
     private fun publish(value: VaultData): AccountState = value.summary().also { mutable.value = it }

@@ -146,8 +146,9 @@ actor BillingSession {
         }
         throw AppError.address
     }
-    private func authenticated(_ url: URL) async throws -> HTTPResponse {
+    private func authenticated(_ url: URL, readingDevices: Bool = false) async throws -> HTTPResponse {
         let response = try await client.request(url, headers: [("Referer", Self.dashboard.absoluteString)], limit: 1024 * 1024)
+        if readingDevices, response.status >= 500 { throw AppError.connection }
         guard (200...299).contains(response.status) else { throw BillingIssue.expired }
         if response.mime.contains("html"), try BillingParser.login(response.text()) { throw BillingIssue.expired }
         return response
@@ -216,9 +217,15 @@ actor BillingSession {
         }
         let metrics = try BillingParser.metrics(html)
         var devices: [OnlineDevice] = []; var deviceError: String?
-        do { devices = try BillingParser.devices(await authenticated(URL(string: Addresses.billing + "/Self/dashboard/getOnlineList")!).body) }
-        catch { try transport.lease.requireValid(); try Task.checkCancellation(); deviceError = "在线设备读取失败，请重新查询" }
-        return BillingSnapshot(metrics: metrics, devices: devices, deviceError: deviceError, notice: notice, queriedAt: Date())
+        var expired = false
+        do { devices = try BillingParser.devices(await authenticated(URL(string: Addresses.billing + "/Self/dashboard/getOnlineList")!, readingDevices: true).body) }
+        catch {
+            try transport.lease.requireValid(); try Task.checkCancellation()
+            expired = error as? BillingIssue == .expired || error as? BillingIssue == .accountMismatch
+            deviceError = "在线设备读取失败，请重新查询"
+        }
+        return BillingSnapshot(metrics: metrics, devices: devices, deviceError: deviceError, notice: notice,
+                               queriedAt: Date(), sessionExpired: expired ? true : nil)
     }
     func openWeb(_ account: CampusAccount) async throws -> SchoolLoginPage {
         await client.clear(); _ = try await page(URL(string: Addresses.billing + "/Self/login/")!); webAccount = account

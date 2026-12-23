@@ -79,14 +79,15 @@ class BillingRetainedControllerTest {
         fun drain() { while (tasks.isNotEmpty()) tasks.removeFirst().run() }
     }
 
-    private inner class Harness(scope: CoroutineScope, val cache: Cache, io: CoroutineDispatcher) {
+    private inner class Harness(scope: CoroutineScope, val cache: Cache, io: CoroutineDispatcher,
+        traffic: TrafficHistoryRepository? = null, now: () -> Long = System::currentTimeMillis) {
         var state = BillingUiState()
         var storageFailures = 0
         var credentialReads = 0
         val controller = BillingController(scope, { id ->
             credentialReads++; AccountDraft(id, "测试", "fictional-$id", "fictional-password")
         },
-            { state = it }, { storageFailures++ }, {}, cache = cache, cacheIo = io)
+            { state = it }, { storageFailures++ }, {}, cache = cache, cacheIo = io, traffic = traffic, now = now)
         fun configure(session: Session, id: String = "account-a", visible: Boolean = false) {
             controller.accountChanged(id)
             controller.wifiChanged(wifi(session))
@@ -103,6 +104,58 @@ class BillingRetainedControllerTest {
     private fun TestScope.settle(io: QueuedIo) {
         runCurrent()
         do { io.drain(); runCurrent() } while (io.pending)
+    }
+
+    @Test fun trendSamplesFreshAcceptedReadingsOnlyAndNeverRestoresDeviceActions() = runTest {
+        val f = TrafficFixture()
+        var day = 17
+        val h = Harness(backgroundScope, Cache().apply { value = cached() }, StandardTestDispatcher(testScheduler), f.history) { f.at(day) }
+        val session = Session()
+        h.configure(session); runCurrent()
+        assertTrue(h.state.snapshotFromCache); assertTrue(h.state.traffic!!.points.isEmpty())
+        session.response = { demoSnapshot.copy(notice = "刷新未确认，显示网页数据") }
+        h.controller.query(); runCurrent(); assertTrue(h.state.traffic!!.points.isEmpty())
+        session.response = { demoSnapshot.copy(devices = emptyList(), sessionExpired = true) }
+        h.controller.query(); runCurrent(); assertTrue(h.state.traffic!!.points.isEmpty())
+        session.response = { demoSnapshot.copy(devices = emptyList(), devicesError = "设备不可用") }
+        h.controller.query(); runCurrent()
+        assertEquals(h.state.loadedAt, h.state.traffic!!.points.single().at)
+        day++
+        session.response = { throw BillingException(BillingProblem.UNCONFIRMED) }
+        h.controller.query(); runCurrent(); assertEquals(1, h.state.traffic!!.points.size)
+        h.controller.openWeb(); runCurrent(); h.controller.submitWeb("fictional-page", "fictional", ""); runCurrent()
+        assertEquals(2, h.state.traffic!!.points.size)
+        day++
+        session.response = { demoSnapshot }
+        h.controller.requestOffline(demoDevice.sessionId); runCurrent(); h.controller.confirmOffline(); runCurrent()
+        assertEquals(3, h.state.traffic!!.points.size)
+        day++
+        session.response = { throw BillingException(BillingProblem.CONNECTION) }
+        h.controller.requestOffline(demoDevice.sessionId); runCurrent(); h.controller.confirmOffline(); runCurrent()
+        assertEquals(3, h.state.traffic!!.points.size)
+        assertEquals(2, session.offlines)
+        h.controller.accountChanged("account-b"); assertNull(h.state.traffic); runCurrent()
+        assertTrue(h.state.traffic!!.points.isEmpty())
+        h.controller.accountChanged("account-a"); runCurrent()
+        assertEquals(3, h.state.traffic!!.points.size); assertFalse(h.state.devicesActionable)
+        assertNull(h.state.snapshot); assertEquals(6, session.refreshes)
+    }
+
+    @Test fun lateTrendWriteCannotCrossLogoutOrReplaceQueryFeedback() = runTest {
+        val f = TrafficFixture(); val io = QueuedIo()
+        val h = Harness(backgroundScope, Cache(), io, f.history) { f.at(20) }
+        val session = Session(); h.configure(session); settle(io)
+        h.controller.query(); runCurrent(); h.controller.leaveForeground(); settle(io)
+        assertNull(f.bytes)
+        h.controller.enterForeground(); h.controller.wifiChanged(wifi(session)); settle(io)
+        f.fail = true
+        h.controller.query(); settle(io)
+        assertEquals("查询成功", h.state.message); assertEquals(demoSnapshot, h.state.snapshot)
+        assertEquals("流量记录未能保存", h.state.traffic!!.warning)
+        assertTrue(h.state.traffic!!.points.isEmpty()); assertEquals(0, h.storageFailures)
+        f.fail = false
+        h.controller.query(); runCurrent(); h.controller.accountChanged(null); settle(io)
+        assertNull(f.bytes); assertNull(h.state.traffic)
     }
 
     @Test fun wifiReadinessTracksFreshForegroundObservationsAcrossSuccessAndAccountResets() = runTest {

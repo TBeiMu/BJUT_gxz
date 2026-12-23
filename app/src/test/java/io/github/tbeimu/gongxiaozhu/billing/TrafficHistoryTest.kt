@@ -1,0 +1,154 @@
+package io.github.tbeimu.gongxiaozhu.billing
+
+import io.github.tbeimu.gongxiaozhu.data.*
+import java.time.Instant
+import java.time.LocalDate
+import java.util.concurrent.Executors
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import org.junit.Assert.*
+import org.junit.Test
+
+internal class TrafficFixture {
+    var today: LocalDate = LocalDate.of(2026, 12, 23)
+    var bytes: ByteArray? = null
+    var fail = false
+    val store = object : VaultStore {
+        override fun read() = bytes?.copyOf()
+        override fun write(bytes: ByteArray) { check(!fail); this@TrafficFixture.bytes = bytes.copyOf() }
+        override fun clear() { check(!fail); bytes = null }
+    }
+    val cipher = AesGcmVaultCipher(object : VaultKeySource {
+        private var key: SecretKey? = null
+        override fun encryptionKey() = key ?: KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also { key = it }
+        override fun decryptionKey() = checkNotNull(key)
+        override fun clear() { key = null }
+    })
+    val history = TrafficHistoryRepository(store, cipher) { today }
+    fun at(day: Int, hour: Int = 12) = today.withDayOfMonth(day).atTime(hour, 0).atZone(trafficZone).toInstant().toEpochMilli()
+    fun point(day: Int, value: String, hour: Int = 12, unit: String = "MB") = trafficPoint(BillingMetric(value, unit), at(day, hour))!!
+}
+
+class TrafficHistoryTest {
+    @Test fun sameDayGapAndRecoveryKeepLastReadingAndDetectIntradayDrop() = with(TrafficFixture()) {
+        val input = listOf(point(17, "100"), point(17, "120", 23), point(18, "150", 1), point(20, "210"),
+            point(21, "10"), point(21, "230", 20))
+        for (p in input) history.history("a", p)
+        val result = history.history("a", point(21, "500", 19))!!
+        assertEquals(listOf("120", "150", "210", "230"), result.points.map { it.value })
+        val days = trafficDays(result.points, today, 7)
+        assertNull(days.first().change)
+        assertTrue(days[1].connected)
+        assertEquals("较上次记录 +30 MB", days[1].change)
+        assertEquals("12/17 23:00", days[1].from)
+        assertNull(days[2].point)
+        assertFalse(days[3].connected)
+        assertEquals("较上次记录 +60 MB", days[3].change)
+        assertEquals("读数回落，可能已重置", days[4].change)
+        assertFalse(days[4].connected)
+    }
+
+    @Test fun unitChangeIncludingRoundTripCannotProduceADelta() = with(TrafficFixture()) {
+        listOf(point(17, "150"), point(18, "1", unit = "GB"), point(18, "200", 14), point(19, "0.5", unit = "GB")).forEach { history.history("a", it) }
+        val days = trafficDays(history.history("a")!!.points, today, 7)
+        for (index in 1..2) {
+            assertFalse(days[index].connected)
+            assertEquals("单位变化，未计算变化", days[index].change)
+            assertFalse(days[index].point!!.fell)
+        }
+    }
+
+    @Test fun decimalInputIsStrictAndSubtractionPrecedesDisplay() = with(TrafficFixture()) {
+        for (value in listOf("", "-0.1", "NaN", "2E9", "10MB", "1000000000000000000", "0.0000000000001", "不限量")) {
+            assertNull(trafficPoint(BillingMetric(value, "MB"), at(20)))
+        }
+        assertNull(trafficPoint(BillingMetric("1", "Mb/s"), at(20)))
+        assertNull(trafficPoint(null, at(20)))
+        val points = listOf(point(20, "999999999999999999.123456789123"), point(21, "999999999999999999.123456789124"))
+        assertEquals("较上次记录 +0.000000000001 MB", trafficDays(points, today, 7)[4].change)
+    }
+
+    @Test fun shanghaiMidnightAcrossLeapDayYearAndWindowEdges() = with(TrafficFixture()) {
+        val atMidnight = Instant.parse("2024-02-29T16:00:00Z").toEpochMilli()
+        val first = trafficPoint(BillingMetric("0", "B"), atMidnight - 1)!!
+        val second = trafficPoint(BillingMetric("1", "B"), atMidnight)!!
+        assertEquals("2024-02-29", first.day)
+        val days = trafficDays(listOf(first, second), LocalDate.parse("2024-03-01"), 7)
+        assertEquals("跨月，未计算变化", days.last().change)
+        assertFalse(days.last().connected)
+        val reset = second.copy(fell = true)
+        val warning = trafficDays(listOf(first, reset), LocalDate.parse("2024-03-01"), 7).last().change!!
+        assertTrue(warning.contains("跨月")); assertTrue(warning.contains("回落"))
+        today = LocalDate.parse("2027-01-05")
+        for (offset in 30 downTo 0) {
+            val date = today.minusDays(offset.toLong())
+            history.history("a", trafficPoint(BillingMetric((31 - offset).toString(), "MB"), date.atStartOfDay(trafficZone).toInstant().toEpochMilli()))
+        }
+        val points = history.history("a")!!.points
+        assertEquals(30, points.size)
+        val week = trafficDays(points, today, 7)
+        assertEquals(LocalDate.parse("2026-12-30"), week.first().day)
+        assertNull(week.first().change)
+        assertEquals("跨月，未计算变化", week[2].change)
+        today = today.plusDays(30)
+        assertTrue(history.history("a")!!.points.isEmpty())
+        assertNull(bytes)
+    }
+
+    @Test fun encryptedIndependentAtomicAndFailsClosed() = with(TrafficFixture()) {
+        history.history("local-id-a", point(20, "111.0"))
+        val saved = bytes!!.copyOf()
+        assertFalse(saved.decodeToString().contains("local-id-a"))
+        val plain = cipher.decrypt(saved).decodeToString()
+        assertTrue(plain.contains("111.0"))
+        assertFalse(listOf("password", "username", "devices", "session", "cookie").any { plain.contains(it, ignoreCase = true) })
+        fail = true
+        val old = history.history("local-id-a", point(21, "150"))!!
+        assertNotNull(old.warning); assertEquals("111.0", old.points.single().value)
+        assertArrayEquals(saved, bytes)
+        fail = false
+        assertNull(history.history("local-id-a", point(21, "150"))!!.warning)
+        val corrupted = bytes!!.apply { this[lastIndex] = (last() + 1).toByte() }.copyOf()
+        assertNotNull(history.history("local-id-a", point(22, "200"))!!.warning)
+        assertArrayEquals(corrupted, bytes)
+    }
+
+    @Test fun concurrentWritersAndInvalidationAtCommit() = with(TrafficFixture()) {
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            (0..23).map { hour -> pool.submit { history.history(if (hour % 2 == 0) "a" else "b", point(20, hour.toString(), hour)) } }.forEach { it.get() }
+        } finally { pool.shutdownNow() }
+        assertEquals("22", history.history("a")!!.points.single().value)
+        assertEquals("23", history.history("b")!!.points.single().value)
+        var checks = 0
+        assertNull(history.history("a", point(21, "30")) { ++checks < 3 })
+        assertEquals("22", history.history("a")!!.points.single().value)
+        history.retain(setOf("b"))
+        assertNull(history.history("a", point(22, "40")))
+        assertEquals("23", TrafficHistoryRepository(store, cipher) { today }.history("b")!!.points.single().value)
+    }
+
+    @Test fun accountMutationsRetireOnlyReplacedIdentityEvenWhenCleanupFails() = with(TrafficFixture()) {
+        val vault = TrafficFixture()
+        val accounts = AccountRepository(vault.store, vault.cipher, retainTraffic = history::retain)
+        accounts.load()
+        val a = accounts.save(AccountDraft(null, "甲", "demo-a", "fictional")).defaultAccount!!
+        val b = accounts.save(AccountDraft(null, "乙", "demo-b", "fictional")).accounts.last()
+        history.history(a.trafficId, point(19, "3")); history.history(b.trafficId, point(20, "5"))
+        accounts.setDefault(b.id); accounts.setDefault(a.id)
+        val edited = accounts.save(AccountDraft(a.id, "新备注", "demo-a", "changed")).defaultAccount!!
+        assertEquals("3", history.history(edited.trafficId)!!.points.single().value)
+        fail = true
+        val changed = accounts.save(AccountDraft(a.id, "新账号", "demo-c", "changed")).defaultAccount!!
+        assertNotEquals(a.trafficId, changed.trafficId)
+        assertTrue(history.history(changed.trafficId)!!.points.isEmpty())
+        assertNull(history.history(a.trafficId, point(21, "7")))
+        fail = false
+        accounts.load()
+        assertEquals("5", history.history(b.trafficId)!!.points.single().value)
+        accounts.delete(b.id)
+        assertNull(history.history(b.trafficId, point(22, "9")))
+        history.history(changed.trafficId, point(21, "9"))
+        accounts.reset(); assertNull(bytes)
+    }
+}

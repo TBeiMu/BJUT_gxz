@@ -14,7 +14,7 @@ data class AppSettings(
 )
 
 data class AccountSummary(val id: String, val label: String, val username: String,
-    val canFillName: Boolean = false, val nameLookupPending: Boolean = false)
+    val canFillName: Boolean = false, val nameLookupPending: Boolean = false, val trafficId: String = id)
 
 data class AccountDraft(val id: String? = null, val label: String, val username: String, val password: String) {
     override fun toString(): String = "AccountDraft(id=$id, credentials=<redacted>)"
@@ -32,7 +32,7 @@ data class AccountState(
 internal data class SavedAccount(val id: String, val label: String, val username: String, val password: String,
     // Older vaults used the account itself as the generated label.
     val customLabel: Boolean? = null, val nameLookupPending: Boolean = false,
-    val nameLookupVersionCode: Int = 0) {
+    val nameLookupVersionCode: Int = 0, val trafficId: String = id) {
     val canFillName: Boolean get() = customLabel != true && (label.isBlank() || label == username)
     override fun toString(): String = "SavedAccount(id=$id, credentials=<redacted>)"
 }

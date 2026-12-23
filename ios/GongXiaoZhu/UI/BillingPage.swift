@@ -2,6 +2,8 @@ import SwiftUI
 
 struct BillingPage: View {
     @Environment(AppState.self) var app
+    @State private var showingTraffic = false
+    private var trafficOwner: String? { app.accountError == nil ? app.accounts.defaultAccount?.trafficID : nil }
     @State private var choosingDevice = false
     @State private var device: OnlineDevice?
     private var queryAllowed: Bool { app.network.ready && app.network.wifiAvailable && app.accounts.defaultAccount != nil && app.accountError == nil && !app.billingBusy && (app.billingCaptcha == nil || !app.billingCode.trimmed.isEmpty) }
@@ -21,7 +23,27 @@ struct BillingPage: View {
                 LazyVGrid(columns: [GridItem(.flexible(), alignment: .top), GridItem(.flexible(), alignment: .top)], spacing: 12) {
                     ForEach(["可用流量", "已用流量", "消费保护", "账户余额"], id: \.self) { key in
                         let metric = app.billing?.metric(key) ?? BillingMetric(key: key, value: "未获取")
-                        AppCard { VStack(alignment: .leading, spacing: 12) { Text(key).font(.subheadline).foregroundStyle(.secondary); ZStack(alignment: .leading) { Text("未获取").font(.title2.bold()).hidden().accessibilityHidden(true); Text(metric.value).font(.system(.title2, design: .rounded, weight: .bold)).lineLimit(2).minimumScaleFactor(0.65) }.frame(minHeight: 44, alignment: .leading); Text(metric.unit.isEmpty ? " " : metric.unit).font(.caption).foregroundStyle(.secondary) } }
+                        let card = AppCard {
+                            VStack(alignment: .leading, spacing: 12) {
+                                HStack(spacing: 4) {
+                                    Text(key).font(.subheadline).foregroundStyle(.secondary)
+                                    if key == "已用流量" {
+                                        Spacer(minLength: 0)
+                                        Image(systemName: "chart.xyaxis.line").font(.footnote).foregroundStyle(.secondary).accessibilityHidden(true)
+                                    }
+                                }
+                                ZStack(alignment: .leading) {
+                                    Text("未获取").font(.title2.bold()).hidden().accessibilityHidden(true)
+                                    Text(metric.value).font(.system(.title2, design: .rounded, weight: .bold)).lineLimit(2).minimumScaleFactor(0.65)
+                                }.frame(minHeight: 44, alignment: .leading)
+                                Text(metric.unit.isEmpty ? " " : metric.unit).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        if key == "已用流量" {
+                            Button { showingTraffic = true } label: { card.contentShape(Rectangle()) }
+                                .buttonStyle(.plain).disabled(trafficOwner == nil)
+                                .accessibilityLabel("已用流量 \(metric.value) \(metric.unit)，查看流量趋势")
+                        } else { card }
                     }
                 }
                 if let data = app.billingCaptcha, let image = UIImage(data: data) { AppCard { HStack { TextField("验证码", text: $app.billingCode).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit { if queryAllowed { app.refreshBilling() } }; Image(uiImage: image).resizable().scaledToFit().frame(width: 110, height: 46) } } }
@@ -38,8 +60,13 @@ struct BillingPage: View {
                 }
             }.padding(.horizontal, 22).padding(.bottom, 20).frame(maxWidth: 760)
         }.navigationBarHidden(true)
+            .sheet(isPresented: $showingTraffic) {
+                if let owner = trafficOwner { TrafficSheet(owner: owner).id(owner) }
+            }
+            .onChange(of: trafficOwner) { _, _ in showingTraffic = false }
+            .onChange(of: showingTraffic) { _, value in app.modal("traffic", value) }
             .onChange(of: choosingDevice || device != nil) { _, value in app.modal("device-offline", value) }
-            .onDisappear { app.modal("device-offline", false) }
+            .onDisappear { app.modal("device-offline", false); app.modal("traffic", false) }
             .onAppear { app.runAutomatic() }
             .confirmationDialog("选择要注销的设备", isPresented: $choosingDevice, titleVisibility: .visible) { ForEach(app.billing?.devices ?? []) { item in Button(item.address.isEmpty ? item.mac : item.address) { device = item } } }
             .confirmationDialog("确认注销这台在线设备？", isPresented: Binding(get: { device != nil }, set: { if !$0 { device = nil } }), titleVisibility: .visible, presenting: device) { selected in Button("确认注销设备", role: .destructive) { Task { await app.offlineDevice(selected) }; device = nil } } message: { _ in Text("这会使选中的设备下线。注销后不会自动重新认证。") }

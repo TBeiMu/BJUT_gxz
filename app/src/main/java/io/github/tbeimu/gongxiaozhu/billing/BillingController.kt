@@ -31,6 +31,7 @@ data class BillingUiState(
     val snapshotFromCache: Boolean = false,
     val devicesActionable: Boolean = true,
     val wifiReady: Boolean = false,
+    val traffic: TrafficHistory? = null,
 ) {
     override fun toString() = "BillingUiState(running=$running, data=<redacted>)"
 }
@@ -45,6 +46,8 @@ class BillingController(
     private val awaitLoginStopped: suspend () -> Unit = {},
     private val cache: BillingCacheRepository? = null,
     private val cacheIo: CoroutineDispatcher = Dispatchers.IO,
+    private val traffic: TrafficHistoryRepository? = null,
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     private var state = BillingUiState(devicesActionable = false)
     private var accountId: String? = null
@@ -63,24 +66,32 @@ class BillingController(
     private var hadWifiSnapshot = false
     @Volatile private var cacheEpoch = 0L
 
+    private var trafficId: String? = null
+    private var trafficState: TrafficHistory? = null
+    private var trafficJob: Job? = null
+    @Volatile private var trafficEpoch = 0L
+
     /** Loading accounts is not evidence that the saved account was deleted. */
     fun accountsLoading() {
         if (!accountsReady) return
         accountsReady = false
+        trafficState = null
         reset("请登录查询", clearData = true, clearCache = false)
     }
 
-    fun accountChanged(id: String?, force: Boolean = false) {
+    fun accountChanged(id: String?, force: Boolean = false, trafficId: String? = id) {
         val resumedRead = !accountsReady
         accountsReady = true
-        if (accountSelectionKnown && accountId == id && !force) {
-            if (resumedRead && id != null) { restoreCached(id); maybeQuery() }
+        if (accountSelectionKnown && accountId == id && this.trafficId == trafficId && !force) {
+            if (resumedRead && id != null) { restoreCached(id); updateTraffic(); maybeQuery() }
             return
         }
         val initial = !accountSelectionKnown
         accountSelectionKnown = true
         val hadAccount = accountId != null
         accountId = id
+        this.trafficId = trafficId
+        trafficState = null
         reset("请登录查询", clearData = true, clearCache = !initial || force || id == null)
         if (initial && !force && id != null) restoreCached(id)
         // Switching accounts is a deliberate action, but querying remains explicit.
@@ -330,7 +341,7 @@ class BillingController(
                     }
                     catch (_: Exception) { null }
                 if (token == generation) {
-                    val loadedAt = if (refreshed != null) System.currentTimeMillis() else state.loadedAt
+                    val loadedAt = if (refreshed != null) now() else state.loadedAt
                     if (refreshed != null && loadedAt != null) saveCached(id, refreshed, loadedAt)
                     emit(state.copy(running = false, snapshot = refreshed ?: state.snapshot,
                     loadedAt = loadedAt,
@@ -374,6 +385,7 @@ class BillingController(
             else BillingProblem.OFFLINE.hint
         } else message
         generation++
+        trafficEpoch++
         job?.cancel()
         session?.close()
         session = null
@@ -383,10 +395,11 @@ class BillingController(
             devicesActionable = false, queryFailed = queryFailed, message = actualMessage))
         offlineSent = false
         offlineConfirmed = false
+        if (accountsReady && (trafficState == null || trafficJob?.isActive == true)) updateTraffic()
     }
 
     private fun queriedSuccessfully(id: String, result: BillingSnapshot, current: BillingSession) {
-        val loadedAt = System.currentTimeMillis()
+        val loadedAt = now()
         emit(BillingUiState(snapshot = result, loadedAt = loadedAt,
             message = result.notice?.takeIf { it.isNotBlank() } ?: "查询成功",
             diagnostics = current.diagnostics, devicesActionable = true))
@@ -407,11 +420,34 @@ class BillingController(
     }
 
     private fun saveCached(id: String, result: BillingSnapshot, loadedAt: Long) {
+        if (!result.sessionExpired && result.notice.isNullOrBlank()) {
+            trafficPoint(result.metrics["已用流量"], loadedAt)?.let { updateTraffic(it) }
+        }
         val repository = cache ?: return
         val epoch = ++cacheEpoch
         scope.launch(cacheIo) {
             val owner = currentCoroutineContext()[Job]!!
             repository.save(CachedBilling(id, result, loadedAt)) { cacheEpoch == epoch && owner.isActive }
+        }
+    }
+
+    // Serialize reads and accepted snapshots in acceptance order, independently of the display cache.
+    private fun updateTraffic(point: TrafficPoint? = null) {
+        val repository = traffic ?: return
+        val id = trafficId ?: return
+        if (accountId == null || !accountsReady) return
+        val epoch = trafficEpoch
+        val previous = trafficJob
+        trafficJob = scope.launch {
+            previous?.join()
+            val owner = currentCoroutineContext()[Job]!!
+            val history = withContext(cacheIo) {
+                repository.history(id, point) { trafficEpoch == epoch && owner.isActive }
+            } ?: return@launch
+            if (epoch == trafficEpoch && id == trafficId && accountsReady) {
+                trafficState = history
+                emit(state)
+            }
         }
     }
 
@@ -425,7 +461,7 @@ class BillingController(
     }
 
     private fun emit(next: BillingUiState) {
-        state = next.copy(wifiReady = foreground && wifiObserved && wifi != null)
+        state = next.copy(traffic = trafficState, wifiReady = foreground && wifiObserved && wifi != null)
         publish(state)
     }
 }

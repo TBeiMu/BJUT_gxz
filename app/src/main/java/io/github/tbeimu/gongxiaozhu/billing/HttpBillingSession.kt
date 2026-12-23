@@ -93,10 +93,15 @@ class HttpBillingSession(boundClient: OkHttpClient) : BillingSession {
         }
         val metrics = BillingParser.metrics(page)
         var deviceError: String? = null
+        var expired = false
         val devices = try { BillingParser.devices(authenticated(ONLINE.toHttpUrl())) }
         catch (error: CancellationException) { throw error }
-        catch (error: BillingException) { deviceError = "在线设备读取失败：${error.problem.hint}"; emptyList() }
-        return BillingSnapshot(metrics, devices, deviceError, notice)
+        catch (error: BillingException) {
+            expired = error.problem == BillingProblem.EXPIRED || error.problem == BillingProblem.ACCOUNT_MISMATCH
+            deviceError = "在线设备读取失败：${error.problem.hint}"
+            emptyList()
+        }
+        return BillingSnapshot(metrics, devices, deviceError, notice, sessionExpired = expired)
     }
 
     private suspend fun verify(credentials: AccountDraft, form: SelfLoginForm, code: String?): String {

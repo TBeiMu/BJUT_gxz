@@ -32,6 +32,15 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertHasClickAction
+import io.github.tbeimu.gongxiaozhu.billing.TrafficHistory
+import io.github.tbeimu.gongxiaozhu.billing.trafficPoint
+import io.github.tbeimu.gongxiaozhu.billing.trafficZone
+import java.time.LocalDate
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -53,6 +62,8 @@ import io.github.tbeimu.gongxiaozhu.ui.BillingScreen
 import io.github.tbeimu.gongxiaozhu.ui.GongXiaoZhuTheme
 import io.github.tbeimu.gongxiaozhu.ui.AppBackdrop
 import io.github.tbeimu.gongxiaozhu.ui.WallpaperState
+import io.github.tbeimu.gongxiaozhu.ui.WallpaperPreferences
+import io.github.tbeimu.gongxiaozhu.ui.AppThemeMode
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -74,6 +85,53 @@ class BillingUiTest {
     private val device = BillingParser.devices("""[{"sessionId":"fake-session", "ip":"192.0.2.10", "ipv6":"2001:db8::1",
         "mac":"00-11-22-33-44-55", "loginTime":"2026-01-01 10:00:00", "useTime":120,
         "downFlow":1024, "upFlow":512}]""").single()
+
+    @Test fun offlineTrendSelectsRealAndEmptyDaysWithoutQueriesOrScrollingThePage() {
+        val today = LocalDate.now(trafficZone)
+        val points = listOf(6L, 1L, 0L).map { offset ->
+            trafficPoint(BillingMetric((100 - offset).toString(), "MB"),
+                today.minusDays(offset).atTime(18, 20).atZone(trafficZone).toInstant().toEpochMilli())!!
+        }
+        var queries = 0
+        val screen = mutableStateOf(AppUiState(data = data, loading = false,
+            billing = BillingUiState(queryFailed = true, traffic = TrafficHistory(account.id, points))))
+        compose.setContent { BillingPreviewTheme { BillingScreen(screen.value, Modifier, {}, { queries++ }, {}) } }
+        val card = compose.onNodeWithTag("metric_已用流量")
+        val bounds = card.fetchSemanticsNode().boundsInRoot
+        card.assertHasClickAction().performClick()
+        compose.onNodeWithText("近 7 天").assertIsSelected()
+        compose.onNodeWithContentDescription("已用流量 100 MB", substring = true).assertExists()
+        compose.onNodeWithTag("traffic_plot_MB").performScrollTo().performTouchInput { click(center) }
+        compose.onNodeWithContentDescription("当天无记录", substring = true).assertExists()
+        compose.onNodeWithText("近 30 天").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithContentDescription("前一天").performClick()
+        compose.onNodeWithContentDescription("已用流量 99 MB", substring = true).assertExists()
+        compose.onNodeWithText("关闭").performClick()
+        assertEquals(bounds, card.fetchSemanticsNode().boundsInRoot)
+        card.performClick(); compose.onNodeWithText("近 7 天").assertIsSelected()
+        compose.runOnIdle { screen.value = screen.value.copy(data = AccountState()) }
+        compose.onNodeWithText("流量趋势").assertDoesNotExist()
+        assertEquals(0, queries)
+    }
+
+    @Test fun trendDistinguishesFirstUseOlderRecordsAndStorageErrorAtLargeFont() {
+        val history = mutableStateOf(TrafficHistory(account.id))
+        compose.setContent { GongXiaoZhuTheme(WallpaperPreferences(themeMode = AppThemeMode.DARK, liquidGlassEnabled = true)) {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.8f)) {
+                BillingScreen(AppUiState(data = data, loading = false, billing = BillingUiState(traffic = history.value)),
+                    Modifier, {}, { error("offline") }, {})
+            }
+        } }
+        compose.onNodeWithTag("metric_已用流量").performScrollTo().performClick()
+        compose.onNodeWithText("成功查询资费后，这里会记录流量变化").performScrollTo().assertIsDisplayed()
+        val old = LocalDate.now(trafficZone).minusDays(12).atStartOfDay(trafficZone).toInstant().toEpochMilli()
+        compose.runOnIdle { history.value = history.value.copy(points = listOf(trafficPoint(BillingMetric("0", "GB"), old)!!)) }
+        compose.onNodeWithText("近 7 天无记录", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("近 30 天").performScrollTo().performClick()
+        compose.onNodeWithTag("traffic_plot_GB").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { history.value = TrafficHistory(account.id, warning = "流量记录无法读取") }
+        compose.onNodeWithText("流量记录无法读取").performScrollTo().assertIsDisplayed()
+    }
 
     @Test fun cardsShowRealStateAndOfflineClickSelectsOnlyOneDevice() {
         var selected: String? = null

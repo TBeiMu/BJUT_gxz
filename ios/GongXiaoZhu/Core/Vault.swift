@@ -48,7 +48,7 @@ struct VaultFile: Sendable {
             return plaintext
         } catch { throw AppError.storage }
     }
-    func save(_ plaintext: Data) throws {
+    func save(_ plaintext: Data, whileValid: () -> Bool = { true }) throws {
         guard plaintext.count <= limit - 32 else { throw AppError.storage }
         do {
             let exists = FileManager.default.fileExists(atPath: url.path)
@@ -56,7 +56,7 @@ struct VaultFile: Sendable {
             guard let combined = sealed.combined else { throw AppError.storage }
             let bytes = Data("GXZI".utf8) + combined
             guard bytes.count <= limit else { throw AppError.storage }
-            try Self.atomicWrite(bytes, to: url)
+            try Self.atomicWrite(bytes, to: url, whileValid: whileValid)
         } catch { throw AppError.storage }
     }
     func remove() throws {
@@ -71,7 +71,7 @@ struct VaultFile: Sendable {
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw AppError.storage }
     }
-    static func atomicWrite(_ data: Data, to url: URL) throws {
+    static func atomicWrite(_ data: Data, to url: URL, whileValid: () -> Bool = { true }) throws {
         let manager = FileManager.default
         try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
                                     attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
@@ -88,7 +88,7 @@ struct VaultFile: Sendable {
         try handle.close()
         var staged = temporary
         try staged.setResourceValues(values)
-        guard Darwin.rename(temporary.path, url.path) == 0 else { throw AppError.storage }
+        guard whileValid(), Darwin.rename(temporary.path, url.path) == 0 else { throw AppError.storage }
     }
 }
 

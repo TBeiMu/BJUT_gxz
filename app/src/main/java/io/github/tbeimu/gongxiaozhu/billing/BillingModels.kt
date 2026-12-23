@@ -21,6 +21,8 @@ data class BillingSnapshot(
     val devices: List<OnlineDevice>,
     val devicesError: String? = null,
     val notice: String? = null,
+    // Ephemeral evidence from the separate devices request. Never serialized in the cache.
+    val sessionExpired: Boolean = false,
 )
 
 enum class BillingProblem(val hint: String) {

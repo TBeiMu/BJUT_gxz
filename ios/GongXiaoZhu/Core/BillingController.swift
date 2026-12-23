@@ -1,7 +1,15 @@
 import Foundation
 
 extension AppState {
+    func loadTraffic() async {
+        guard accountError == nil, let owner = accounts.defaultAccount?.trafficID else { trafficHistory = nil; return }
+        if trafficHistory?.owner != owner { trafficHistory = nil }
+        let loaded = await accountStore.trafficHistory(owner)
+        guard accounts.defaultAccount?.trafficID == owner, accountError == nil, !Task.isCancelled else { return }
+        trafficHistory = loaded
+    }
     func restoreBilling() async {
+        await loadTraffic()
         guard let account = accounts.defaultAccount else { billing = nil; return }
         let snapshot = await billingCache.load(account.id)
         guard accounts.defaultAccountID == account.id else { return }
@@ -34,17 +42,24 @@ extension AppState {
                     billingPage = page; billingPrefill = prefill
                 } else {
                     let code: String? = billingCaptcha == nil ? nil : billingCode.trimmed
-                    let result = try await session.refresh(account, code: code); try await acceptBilling(result, session: session, id: id)
+                    let result = try await session.refresh(account, code: code); try await acceptBilling(result, session: session, id: id, generation: generation)
                 }
             } catch { if billingGeneration == generation { await billingFailed(error, id: id) } }
             if billingGeneration == generation { billingBusy = false; billingTask = nil }
         }
     }
-    func acceptBilling(_ result: BillingSnapshot, session: BillingSession, id: String) async throws {
-        try session.transport.lease.requireValid(); guard accounts.defaultAccountID == id else { throw AppError.conflict }
+    func acceptBilling(_ result: BillingSnapshot, session: BillingSession, id: String, generation: UUID) async throws {
+        try Task.checkCancellation()
+        try session.transport.lease.requireValid()
+        guard active, billingGeneration == generation, billingSession === session, accountError == nil,
+              let account = accounts.defaultAccount, account.id == id else { throw AppError.conflict }
         billing = result; billingCached = false; billingCanOffline = result.deviceError == nil; billingStatus = result.notice ?? "查询成功"
         billingCaptcha = nil; billingCode = ""; billingPage = nil; billingPrefill = nil
         await billingCache.save(accountID: id, snapshot: result, lease: session.transport.lease)
+        guard let point = TrafficPoint(result), billingGeneration == generation else { return }
+        let history = await accountStore.trafficHistory(account.trafficID, new: point, lease: session.transport.lease)
+        if let history, accounts.defaultAccount?.trafficID == account.trafficID, billingGeneration == generation,
+           session.transport.lease.isValid, !Task.isCancelled { trafficHistory = history }
     }
     func billingFailed(_ error: Error, id: String) async {
         guard let session = billingSession, session.transport.lease.isValid, accounts.defaultAccountID == id else { return }
@@ -64,7 +79,7 @@ extension AppState {
                 try session.transport.lease.requireValid(); guard active, accounts.defaultAccountID == id else { throw AppError.cancelled }
                 switch result {
                 case .page(let page): billingPage = page
-                case .success(let result): try await acceptBilling(result, session: session, id: id)
+                case .success(let result): try await acceptBilling(result, session: session, id: id, generation: generation)
                 }
             } catch { if billingGeneration == generation { await billingFailed(error, id: id) } }
             if billingGeneration == generation { billingBusy = false; billingTask = nil }

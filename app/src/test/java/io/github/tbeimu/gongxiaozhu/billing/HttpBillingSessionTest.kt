@@ -212,11 +212,20 @@ class HttpBillingSessionTest {
         assertEquals(1, requests.count { it.method == "POST" })
     }
 
+    @Test fun expiredDeviceRequestNeverQualifiesAsAFreshTrendSample() = runBlocking {
+        server.enqueue(html(dashboardHtml)); server.enqueue(MockResponse().setResponseCode(302))
+        val result = session.refresh(credentials)
+        assertEquals(4, result.metrics.size)
+        assertTrue(result.sessionExpired)
+        assertEquals(2, requests.size)
+    }
+
     @Test fun onlineErrorDoesNotHideSuccessfullyReadMetrics() = runBlocking {
         server.enqueue(html(dashboardHtml)); server.enqueue(MockResponse().setBody("unexpected"))
         val result = session.refresh(credentials)
         assertEquals(4, result.metrics.size)
         assertNotNull(result.devicesError)
+        assertFalse(result.sessionExpired)
         assertTrue(result.devices.isEmpty())
     }
 
