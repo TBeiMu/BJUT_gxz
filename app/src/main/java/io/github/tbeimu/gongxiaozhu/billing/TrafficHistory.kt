@@ -23,6 +23,12 @@ data class TrafficPoint internal constructor(
     val available: String? = null,
 ) {
     val amount: BigDecimal get() = value.toBigDecimal()
+    val availableAmount: BigDecimal? get() = available?.toBigDecimalOrNull()
+    val availableLabel: String get() = when (available) {
+        null -> "未获取"
+        "不限量" -> "不限量"
+        else -> "$available $unit"
+    }
     val time: String get() = timeLabel.format(Instant.ofEpochMilli(at))
     override fun toString() = "TrafficPoint(<redacted>)"
 }
@@ -64,10 +70,16 @@ internal fun mergeTraffic(history: List<TrafficPoint>, point: TrafficPoint, now:
 }
 
 internal data class TrafficDay(val day: LocalDate, val point: TrafficPoint?, val change: String?,
-    val from: String?, val connected: Boolean) {
+    val from: String?, val connected: Boolean, val availableChange: String? = null) {
     val date: String get() = "${day.monthValue}/${day.dayOfMonth}"
+    val comparison: String? get() {
+        if (from == null || change == null) return change
+        val used = "已用 ${change.removePrefix("较上次记录 ")}"
+        val deltas = listOfNotNull(availableChange?.let { "可用 $it" }, used).joinToString(" · ")
+        return "相比 $from  $deltas"
+    }
     val description: String get() = if (point == null) "$date，当天无记录" else listOfNotNull(
-        "${point.time}，已用流量 ${point.value} ${point.unit}", change, from?.let { "上次记录 $it" }).joinToString("，")
+        point.time, "可用流量 ${point.availableLabel}", "已用流量 ${point.value} ${point.unit}", comparison).joinToString("，")
 }
 
 /** Daily markers summarize the whole day. Individual samples compare just the two readings. */
@@ -95,15 +107,22 @@ internal fun trafficDays(points: List<TrafficPoint>, today: LocalDate): List<Tra
 private fun reading(day: LocalDate, point: TrafficPoint, last: TrafficPoint?, hourly: Boolean): TrafficDay {
     val reason = when {
         last != null && last.day.take(7) != point.day.take(7) -> "跨月，未计算变化"
-        !hourly && point.fell -> "读数回落，可能已重置"
+        !hourly && point.fell -> "已用读数回落，可能已重置"
         last == null -> null
         (!hourly && point.unitChanged) || point.unit != last.unit -> "单位变化，未计算变化"
-        point.amount < last.amount -> "读数回落，可能已重置"
+        point.amount < last.amount -> "已用读数回落，可能已重置"
         else -> null
     }
     if (reason != null || last == null) return TrafficDay(day, point, reason, null, false)
-    val delta = (point.amount - last.amount).stripTrailingZeros().toPlainString()
-    return TrafficDay(day, point, "较上次记录 +$delta ${point.unit}", last.time, hourly || day.minusDays(1).toString() == last.day)
+    fun signed(delta: BigDecimal): String {
+        val prefix = if (delta.signum() < 0) "" else "+"
+        return "$prefix${delta.stripTrailingZeros().toPlainString()} ${point.unit}"
+    }
+    val left = point.availableAmount
+    val previousLeft = last.availableAmount
+    val availableChange = if (left != null && previousLeft != null) signed(left - previousLeft) else null
+    return TrafficDay(day, point, "较上次记录 ${signed(point.amount - last.amount)}", last.time,
+        hourly || day.minusDays(1).toString() == last.day, availableChange)
 }
 
 internal data class TrafficForecast(
@@ -122,7 +141,7 @@ internal fun trafficForecast(points: List<TrafficPoint>, now: Long): TrafficFore
         ?: return TrafficForecast("本月暂无记录", "每月 1 日重置，查询资费后可估算。")
     if (now - latest.at > DAY_MS) return TrafficForecast("需要更新读数", "上次查询已超过 24 小时，请刷新资费。", summary = "请刷新资费")
     if (latest.available == "不限量") return TrafficForecast("本月不限量", "学校显示可用流量不限量。", true)
-    val left = latest.available?.toBigDecimalOrNull()
+    val left = latest.availableAmount
         ?: return TrafficForecast("暂时无法预测", "需要同次查询中单位一致的已用和可用流量。")
     // Allocate the last known balance across whole calendar dates including the query date.
     val readingDate = trafficDate(latest.at)

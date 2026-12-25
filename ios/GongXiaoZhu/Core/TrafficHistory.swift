@@ -10,6 +10,14 @@ struct TrafficPoint: Codable, Equatable, Sendable {
     var unitChanged = false
     var time: String { ShanghaiClock.format(at, "M/d HH:mm") }
     var amount: Decimal { Decimal(string: value, locale: Locale(identifier: "en_US_POSIX"))! }
+    var availableAmount: Decimal? {
+        guard let available, available != "不限量" else { return nil }
+        return Decimal(string: available, locale: Locale(identifier: "en_US_POSIX"))
+    }
+    var availableLabel: String {
+        guard let available else { return "未获取" }
+        return available == "不限量" ? available : available + " " + unit
+    }
     static let dayLength: TimeInterval = 86_400
     static let recentLimit = 1440
     static func decimal(_ text: String) -> Bool {
@@ -59,12 +67,18 @@ struct TrafficDay: Identifiable {
     let date: String
     var point: TrafficPoint?
     var change: String?
+    var availableChange: String?
     var previousTime: Date?
     var from: String? { previousTime.map { ShanghaiClock.format($0, "M/d HH:mm") } }
     var connected = false
+    var comparison: String? {
+        guard let from, let change else { return change }
+        let deltas = [availableChange.map { "可用 " + $0 }, "已用 " + change].compactMap { $0 }
+        return "相比 " + from + "  " + deltas.joined(separator: " · ")
+    }
     var spoken: String {
         guard let point else { return date + "，当天无记录" }
-        return [point.time, "已用流量 \(point.value) \(point.unit)", change, from.map { "上次记录 " + $0 }]
+        return [point.time, "可用流量 " + point.availableLabel, "已用流量 \(point.value) \(point.unit)", comparison]
             .compactMap { $0 }.joined(separator: "，")
     }
     static func window(_ points: [TrafficPoint], ending now: Date, hourly: Bool) -> [Self] {
@@ -98,13 +112,18 @@ struct TrafficDay: Identifiable {
     private mutating func compare(_ last: TrafficPoint?, adjacent: Bool, hourly: Bool) {
         guard let point else { return }
         if let last, last.day.prefix(7) != point.day.prefix(7) { change = "跨月，未计算变化" }
-        else if !hourly && point.fell { change = "读数回落，可能已重置" }
+        else if !hourly && point.fell { change = "已用读数回落，可能已重置" }
         else if let last {
             if (!hourly && point.unitChanged) || last.unit != point.unit { change = "单位变化，未计算变化" }
-            else if point.amount < last.amount { change = "读数回落，可能已重置" }
+            else if point.amount < last.amount { change = "已用读数回落，可能已重置" }
             else {
-                let delta = NSDecimalNumber(decimal: point.amount - last.amount).stringValue
-                change = "较上次记录 +\(delta) \(point.unit)"
+                func signed(_ delta: Decimal) -> String {
+                    (delta < 0 ? "" : "+") + NSDecimalNumber(decimal: delta).stringValue + " " + point.unit
+                }
+                change = signed(point.amount - last.amount)
+                if let left = point.availableAmount, let previousLeft = last.availableAmount {
+                    availableChange = signed(left - previousLeft)
+                }
                 previousTime = last.at
                 connected = adjacent
             }
@@ -128,7 +147,7 @@ struct TrafficForecast {
             return Self(title: "需要更新读数", detail: "上次查询已超过 24 小时，请刷新资费。", shortTitle: "请刷新资费")
         }
         if last.available == "不限量" { return Self(title: "本月不限量", detail: "学校显示可用流量不限量。", enough: true) }
-        guard let raw = last.available, let left = Decimal(string: raw, locale: Locale(identifier: "en_US_POSIX")) else {
+        guard let left = last.availableAmount else {
             return Self(title: "暂时无法预测", detail: "需要同次查询中单位一致的已用和可用流量。")
         }
         let calendar = ShanghaiClock.calendar

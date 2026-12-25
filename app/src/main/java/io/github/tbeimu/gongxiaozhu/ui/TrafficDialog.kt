@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import io.github.tbeimu.gongxiaozhu.billing.*
+import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
 import java.time.format.DateTimeFormatter
@@ -138,30 +140,28 @@ private fun ForecastCard(forecast: TrafficForecast) {
     }
 }
 
+private val GxzPalette.availableColor: Color get() {
+    val blue = accentColors(AccentPreset.BLUE, dark).first
+    return if (accent == blue || accent == accentColors(AccentPreset.VIOLET, dark).first) positive else blue
+}
+
 @Composable
 private fun TrafficSelection(days: List<TrafficDay>, selected: Int, hourly: Boolean, pick: (Int) -> Unit) {
     val item = days[selected]
     val point = item.point
     val type = MaterialTheme.typography
     val secondary = gxz.inkSoft
-    val large = LocalDensity.current.fontScale > 1.3f
+    val longValues = remember(days) { days.any { day ->
+        val p = day.point
+        p != null && maxOf(p.value.length, p.available.orEmpty().length) > 8
+    } }
     Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).testTag("traffic_reading").clearAndSetSemantics {
-                contentDescription = item.description
-                liveRegion = LiveRegionMode.Polite
-            }) {
-                Text(if (point == null) item.date else "已用流量  ·  ${point.time}", color = secondary, style = type.bodyMedium)
-                if (point == null) Text("当天无记录", style = type.headlineMedium, modifier = Modifier.heightIn(min = 50.dp))
-                else Text(buildAnnotatedString {
-                    append(point.value)
-                    withStyle(type.titleLarge.copy(color = secondary).toSpanStyle()) { append(" ${point.unit}") }
-                }, style = when {
-                    large || point.value.length > 8 -> type.headlineMedium
-                    point.value.length > 6 -> type.displaySmall
-                    else -> type.displayLarge
+            Text(point?.time ?: "${item.date}  ·  当天无记录", style = type.titleMedium,
+                modifier = Modifier.weight(1f).testTag("traffic_reading").clearAndSetSemantics {
+                    contentDescription = item.description
+                    liveRegion = LiveRegionMode.Polite
                 })
-            }
             for (step in listOf(-1, 1)) {
                 val label = if (step < 0) (if (hourly) "上一条" else "前一天") else (if (hourly) "下一条" else "后一天")
                 RoundIconButton({ pick(selected + step) }, Modifier.semantics { contentDescription = label },
@@ -170,27 +170,86 @@ private fun TrafficSelection(days: List<TrafficDay>, selected: Int, hourly: Bool
                 }
             }
         }
-        val hint = when {
-            item.from != null -> "相比 ${item.from}  ${item.change?.removePrefix("较上次记录 ")}"
-            item.change != null -> item.change
+        // Keep both keys visible even on empty dates and avoid moving the plot during a drag.
+        BoxWithConstraints(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
+            val stacked = longValues || maxWidth.value / LocalDensity.current.fontScale < 270f
+            if (stacked) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TrafficFigure(point, available = true)
+                    TrafficFigure(point, available = false)
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TrafficFigure(point, available = true, modifier = Modifier.weight(1f))
+                    TrafficFigure(point, available = false, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        val hint = item.comparison ?: when {
             point == null -> "选择有记录的日期查看读数"
             hourly && days.size == 1 -> "再次查询后可查看变化"
             else -> "所选范围内的第一条记录"
         }
-        Text(hint, color = secondary, style = type.bodySmall)
+        Text(hint, Modifier.padding(top = 4.dp).clearAndSetSemantics {}, color = secondary, style = type.bodySmall)
+    }
+}
+
+@Composable
+private fun TrafficFigure(point: TrafficPoint?, available: Boolean, modifier: Modifier = Modifier) {
+    val type = MaterialTheme.typography
+    val color = if (available) gxz.availableColor else gxz.accent
+    val value = when {
+        point == null -> "—"
+        available -> point.available ?: "未获取"
+        else -> point.value
+    }
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(9.dp).background(color, if (available) CircleShape else RectangleShape))
+            Text(if (available) "可用流量" else "已用流量", style = type.bodyMedium, color = gxz.inkSoft)
+        }
+        Text(buildAnnotatedString {
+            append(value)
+            if (point != null && (!available || point.availableAmount != null)) {
+                withStyle(type.titleMedium.copy(color = gxz.inkSoft).toSpanStyle()) { append(" ${point.unit}") }
+            }
+        }, modifier = Modifier.heightIn(min = with(LocalDensity.current) { type.headlineMedium.lineHeight.toDp() }),
+            style = if (value.length > 5) type.titleLarge else type.headlineMedium)
+    }
+}
+
+/** Both series share one scale per unit. Keep nulls in place so gaps never get bridged. */
+internal class TrafficPlotData(days: List<TrafficDay>, unit: String) {
+    val low: BigDecimal
+    val high: BigDecimal
+    val flat: Boolean get() = low.compareTo(high) == 0
+    val used: List<Float?>
+    val available: List<Float?>
+
+    init {
+        val points = days.map { it.point?.takeIf { p -> p.unit == unit } }
+        val amounts = points.map { it?.amount }
+        val balances = points.map { it?.availableAmount }
+        val values = (amounts + balances).filterNotNull()
+        low = values.min()
+        high = values.max()
+        fun fraction(value: BigDecimal?): Float? = when {
+            value == null -> null
+            flat -> .5f
+            else -> (value - low).divide(high - low, 8, RoundingMode.HALF_UP).toFloat()
+        }
+        used = amounts.map(::fraction)
+        available = balances.map(::fraction)
     }
 }
 
 @Composable
 private fun TrafficPlot(days: List<TrafficDay>, selected: Int, unit: String, hourly: Boolean, now: Long, pick: (Int) -> Unit) {
     val colors = gxz
-    val accent = colors.accent
-    val values = remember(days, unit) { days.map { it.point?.takeIf { p -> p.unit == unit }?.amount } }
-    val low = remember(values) { values.filterNotNull().min() }
-    val high = remember(values) { values.filterNotNull().max() }
-    val flat = low.compareTo(high) == 0
-    val fraction = remember(values) { values.map { it?.let { value -> if (flat) .5f else
-        (value - low).divide(high - low, 8, RoundingMode.HALF_UP).toFloat() } } }
+    val plot = remember(days, unit) { TrafficPlotData(days, unit) }
+    val low = plot.low
+    val high = plot.high
+    val flat = plot.flat
     // Zoom to the real sample span so that two queries minutes apart remain selectable.
     val zoom = hourly && days.size > 1
     val start = if (zoom) days.first().point!!.at else now - DAY_MS
@@ -206,7 +265,7 @@ private fun TrafficPlot(days: List<TrafficDay>, selected: Int, unit: String, hou
             listOf(start, (start + end) / 2, end).map { clock.format(Instant.ofEpochMilli(it)) }
         }
     }
-    val selectable = remember(values) { values.indices.filter { values[it] != null } }
+    val selectable = remember(plot) { plot.used.indices.filter { plot.used[it] != null } }
     fun select(x: Float, width: Int, pad: Float) {
         val ratio = ((x - pad) / (width - 2 * pad).coerceAtLeast(1f)).coerceIn(0f, 1f)
         if (!hourly) pick((ratio * days.lastIndex).roundToInt())
@@ -229,31 +288,37 @@ private fun TrafficPlot(days: List<TrafficDay>, selected: Int, unit: String, hou
                 val pad = 12.dp.toPx()
                 val base = size.height - pad
                 fun x(i: Int) = pad + (size.width - 2 * pad) * positions[i]
-                fun center(i: Int) = Offset(x(i), base - (size.height - 2 * pad) * fraction[i]!!)
+                fun center(i: Int, fraction: Float) = Offset(x(i), base - (size.height - 2 * pad) * fraction)
                 for (y in if (flat) listOf(size.height / 2) else listOf(pad, size.height / 2, base)) {
                     drawLine(colors.hairline, Offset(pad, y), Offset(size.width - pad, y), 1.dp.toPx(),
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
                 }
-                val fill = Brush.verticalGradient(listOf(accent.copy(alpha = .24f), accent.copy(alpha = 0f)))
-                for (i in fraction.indices) {
-                    if (fraction[i] == null) continue
-                    val pt = center(i)
-                    if (days[i].connected && i > 0 && fraction[i - 1] != null) {
-                        val prev = center(i - 1)
-                        drawPath(Path().apply {
-                            moveTo(prev.x, base); lineTo(prev.x, prev.y); lineTo(pt.x, pt.y); lineTo(pt.x, base); close()
-                        }, fill)
-                        drawLine(accent, prev, pt, 2.6.dp.toPx(), StrokeCap.Round)
+                if (plot.used[selected] != null) {
+                    drawLine(colors.inkSoft.copy(alpha = .35f), Offset(x(selected), pad), Offset(x(selected), base), 1.dp.toPx())
+                }
+                fun series(fractions: List<Float?>, color: Color, round: Boolean) {
+                    fun mark(pt: Offset, radius: Float, tint: Color) {
+                        if (round) drawCircle(tint, radius, pt)
+                        else drawRect(tint, pt - Offset(radius, radius), Size(2 * radius, 2 * radius))
                     }
-                    drawCircle(accent, 3.dp.toPx(), pt)
+                    for (i in fractions.indices) {
+                        val pt = center(i, fractions[i] ?: continue)
+                        if (i > 0 && days[i].connected) {
+                            fractions[i - 1]?.let { prev -> drawLine(color, center(i - 1, prev), pt,
+                                if (round) 2.8.dp.toPx() else 2.2.dp.toPx(), StrokeCap.Round) }
+                        }
+                        mark(pt, if (round) 3.dp.toPx() else 3.5.dp.toPx(), color)
+                    }
+                    fractions[selected]?.let { value ->
+                        val pt = center(selected, value)
+                        drawCircle(color.copy(alpha = .17f), 11.dp.toPx(), pt)
+                        mark(pt, if (round) 6.dp.toPx() else 7.dp.toPx(), color)
+                        mark(pt, 3.dp.toPx(), colors.glassStrong)
+                    }
                 }
-                if (fraction[selected] != null) {
-                    val pt = center(selected)
-                    drawLine(accent.copy(alpha = .45f), pt, Offset(pt.x, base), 1.dp.toPx())
-                    drawCircle(accent.copy(alpha = .17f), 11.dp.toPx(), pt)
-                    drawCircle(accent, 6.dp.toPx(), pt)
-                    drawCircle(colors.glassStrong, 3.dp.toPx(), pt)
-                }
+                // The larger square stays visible behind the circle when the readings coincide.
+                series(plot.used, colors.accent, round = false)
+                series(plot.available, colors.availableColor, round = true)
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

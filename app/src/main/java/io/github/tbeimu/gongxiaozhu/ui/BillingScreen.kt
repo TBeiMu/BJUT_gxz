@@ -102,6 +102,7 @@ internal fun BillingScreen(state: AppUiState, modifier: Modifier, onAccounts: ()
     var choosingDevice by remember(billing.snapshot?.devices, billing.devicesActionable) { mutableStateOf(false) }
     val owner = state.data.defaultAccount?.trafficId?.takeUnless { state.loading || state.storageBlocked }
     var showingTraffic by remember(owner, billing.offerWeb, billing.webPage) { mutableStateOf(false) }
+    val openTraffic: (() -> Unit)? = if (owner != null) ({ showingTraffic = true }) else null
     ReportDialogVisibility(choosingDevice || showingTraffic, onDialogVisibilityChanged)
     if (showingTraffic && owner != null) {
         TrafficDialog(billing.traffic?.takeIf { it.owner == owner }) { showingTraffic = false }
@@ -134,9 +135,10 @@ internal fun BillingScreen(state: AppUiState, modifier: Modifier, onAccounts: ()
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MetricCard("已用流量", metrics["已用流量"], AppGlyph.TREND, waiting,
                 Modifier.weight(1f).fillMaxHeight().entrance(40, fromScale = .96f),
-                onClick = if (owner != null) ({ showingTraffic = true }) else null)
-            MetricCard("可用流量", metrics["可用流量"], AppGlyph.GAUGE, waiting,
-                Modifier.weight(1f).fillMaxHeight().entrance(40 + Motion.STAGGER, fromScale = .96f))
+                onClick = openTraffic)
+            MetricCard("可用流量", metrics["可用流量"], AppGlyph.TREND, waiting,
+                Modifier.weight(1f).fillMaxHeight().entrance(40 + Motion.STAGGER, fromScale = .96f),
+                onClick = openTraffic)
         }
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MetricCard("消费保护", metrics["消费保护"], AppGlyph.SHIELD, waiting,

@@ -1,6 +1,7 @@
 package io.github.tbeimu.gongxiaozhu.billing
 
 import io.github.tbeimu.gongxiaozhu.data.*
+import io.github.tbeimu.gongxiaozhu.ui.TrafficPlotData
 import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.Executors
@@ -44,7 +45,7 @@ class TrafficHistoryTest {
         assertNull(days[2].point)
         assertFalse(days[3].connected)
         assertEquals("较上次记录 +60 MB", days[3].change)
-        assertEquals("读数回落，可能已重置", days[4].change)
+        assertEquals("已用读数回落，可能已重置", days[4].change)
         assertFalse(days[4].connected)
     }
 
@@ -186,6 +187,59 @@ class TrafficHistoryTest {
         assertEquals(listOf(point(23, "2", 1), sample), reopened)
         assertEquals(sample, trafficWindow(reopened, at(23), false).last().point)
         assertEquals("16", reopened.last().available)
+        val rows = trafficWindow(reopened, at(23), true)
+        assertTrue(rows.first().description.contains("可用流量 未获取"))
+        assertNull(rows.last().availableChange)
+        assertEquals(listOf(null, 1f), TrafficPlotData(rows, "MB").available)
+    }
+
+    @Test fun availableTracksActualBalanceIncludingIncreasesAndZeroOnTheSameScale() = with(TrafficFixture()) {
+        val samples = listOf(point(23, "2", 1).copy(available = "8.000000000001"),
+            point(23, "3", 2).copy(available = "8"), point(23, "4", 3).copy(available = "10"),
+            point(23, "5", 4).copy(available = "0"))
+        val rows = trafficWindow(samples, at(23), true)
+        assertEquals(listOf(null, "-0.000000000001 MB", "+2 MB", "-10 MB"), rows.map { it.availableChange })
+        assertTrue(rows.drop(1).all { it.connected })
+        assertTrue(rows.last().description.contains("可用流量 0 MB，已用流量 5 MB"))
+        assertEquals("相比 12/23 03:00  可用 -10 MB · 已用 +1 MB", rows.last().comparison)
+        val chart = TrafficPlotData(rows, "MB")
+        assertEquals(listOf(.2f, .3f, .4f, .5f), chart.used)
+        assertEquals(listOf(.8f, .8f, 1f, 0f), chart.available)
+    }
+
+    @Test fun missingUnlimitedAndMismatchedBalancesNeverBridgeOrZeroFillTheAvailableLine() = with(TrafficFixture()) {
+        val previous = point(23, "1", 1).copy(available = "9")
+        val next = point(23, "3", 3).copy(available = "7")
+        for (other in listOf(null, BillingMetric("不限量", ""), BillingMetric("8", "GB"), BillingMetric("-8", "MB"))) {
+            val middle = trafficPoint(BillingMetric("2", "MB"), at(23, 2), other)!!
+            val days = trafficWindow(listOf(previous, middle, next), at(23), true)
+            assertEquals(listOf(1f, null, .75f), TrafficPlotData(days, "MB").available)
+            assertTrue(days.all { it.availableChange == null })
+            assertTrue(days[1].description.contains(if (other?.value == "不限量") "可用流量 不限量，" else "可用流量 未获取，"))
+            assertTrue(days.drop(1).all { it.connected && it.change == "较上次记录 +1 MB" })
+        }
+    }
+
+    @Test fun dailyLastBalancePreservesGapsAndCounterBoundaries() = with(TrafficFixture()) {
+        val samples = listOf(point(18, "1").copy(available = "9"), point(18, "2", 18).copy(available = "8"),
+            point(20, "3").copy(available = "7"), point(21, "1").copy(available = "9"),
+            point(22, "1", unit = "GB").copy(available = "1.00"), point(23, "1", unit = "GB").copy(available = "1"))
+        val rows = trafficWindow(samples, at(23), false).takeLast(6)
+        assertEquals(listOf("8", null, "7", "9", "1.00", "1"), rows.map { it.point?.available })
+        assertEquals(listOf(null, null, "-1 MB", null, null, "+0 GB"), rows.map { it.availableChange })
+        assertEquals(listOf(false, false, false, false, false, true), rows.map { it.connected })
+        val chart = TrafficPlotData(rows, "GB")
+        assertTrue(chart.flat)
+        assertEquals(listOf(null, null, null, null, .5f, .5f), chart.available)
+        assertEquals(chart.used, chart.available)
+        val month = at(1, 0)
+        val pair = listOf(-1L, 0L).map { trafficPoint(BillingMetric("2", "GB"), month + it, BillingMetric("5", "GB"))!! }
+        for (hourly in listOf(true, false)) {
+            val after = trafficWindow(pair, month, hourly).last()
+            assertFalse(after.connected)
+            assertNull(after.availableChange)
+            assertEquals("跨月，未计算变化", after.comparison)
+        }
     }
 
     @Test fun timestampTiesUnitsMonthlyResetAndBoundedRetention() = with(TrafficFixture()) {

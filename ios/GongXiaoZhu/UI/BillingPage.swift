@@ -23,11 +23,12 @@ struct BillingPage: View {
                 LazyVGrid(columns: [GridItem(.flexible(), alignment: .top), GridItem(.flexible(), alignment: .top)], spacing: 12) {
                     ForEach(["可用流量", "已用流量", "消费保护", "账户余额"], id: \.self) { key in
                         let metric = app.billing?.metric(key) ?? BillingMetric(key: key, value: "未获取")
+                        let showsTraffic = key == "已用流量" || key == "可用流量"
                         let card = AppCard {
                             VStack(alignment: .leading, spacing: 12) {
                                 HStack(spacing: 4) {
                                     Text(key).font(.subheadline).foregroundStyle(.secondary)
-                                    if key == "已用流量" {
+                                    if showsTraffic {
                                         Spacer(minLength: 0)
                                         Image(systemName: "chart.xyaxis.line").font(.footnote).foregroundStyle(.secondary).accessibilityHidden(true)
                                     }
@@ -39,10 +40,10 @@ struct BillingPage: View {
                                 Text(metric.unit.isEmpty ? " " : metric.unit).font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        if key == "已用流量" {
+                        if showsTraffic {
                             Button { showingTraffic = true } label: { card.contentShape(Rectangle()) }
                                 .buttonStyle(.plain).disabled(trafficOwner == nil)
-                                .accessibilityLabel("已用流量 \(metric.value) \(metric.unit)，查看流量趋势")
+                                .accessibilityLabel("\(key) \(metric.value) \(metric.unit)，查看流量趋势")
                         } else { card }
                     }
                 }

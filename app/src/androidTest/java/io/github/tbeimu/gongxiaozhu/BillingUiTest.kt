@@ -67,6 +67,7 @@ import io.github.tbeimu.gongxiaozhu.ui.AppBackdrop
 import io.github.tbeimu.gongxiaozhu.ui.WallpaperState
 import io.github.tbeimu.gongxiaozhu.ui.WallpaperPreferences
 import io.github.tbeimu.gongxiaozhu.ui.AppThemeMode
+import io.github.tbeimu.gongxiaozhu.ui.AccentPreset
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -93,7 +94,8 @@ class BillingUiTest {
         val today = LocalDate.now(trafficZone)
         val points = listOf(6L, 1L, 0L).map { offset ->
             trafficPoint(BillingMetric((100 - offset).toString(), "MB"),
-                today.minusDays(offset).atStartOfDay().atZone(trafficZone).toInstant().toEpochMilli())!!
+                today.minusDays(offset).atStartOfDay().atZone(trafficZone).toInstant().toEpochMilli(),
+                BillingMetric((50 + offset).toString(), "MB"))!!
         }
         var queries = 0
         val screen = mutableStateOf(AppUiState(data = data, loading = false,
@@ -104,14 +106,18 @@ class BillingUiTest {
         card.assertHasClickAction().performClick()
         compose.onNodeWithText("近 24 小时").assertIsSelected()
         compose.onNodeWithContentDescription("已用流量 100 MB", substring = true).assertExists()
+        compose.onNodeWithContentDescription("可用流量 50 MB", substring = true).assertExists()
         compose.onNodeWithText("近 30 天").performScrollTo().performClick().assertIsSelected()
         compose.onNodeWithContentDescription("前一天").performClick()
         compose.onNodeWithContentDescription("已用流量 99 MB", substring = true).assertExists()
+        compose.onNodeWithContentDescription("可用流量 51 MB", substring = true).assertExists()
         compose.onNodeWithTag("traffic_plot_MB").performScrollTo().performTouchInput { click(center) }
         compose.onNodeWithContentDescription("当天无记录", substring = true).assertExists()
         compose.onNodeWithContentDescription("关闭").performScrollTo().performClick()
         assertEquals(bounds, card.fetchSemanticsNode().boundsInRoot)
-        card.performClick(); compose.onNodeWithText("近 24 小时").assertIsSelected()
+        compose.onNodeWithTag("metric_可用流量").assertHasClickAction().performClick()
+        compose.onNodeWithText("近 24 小时").assertIsSelected()
+        compose.onNodeWithContentDescription("可用流量 50 MB", substring = true).assertExists()
         compose.runOnIdle { screen.value = screen.value.copy(data = AccountState()) }
         compose.onNodeWithText("流量趋势").assertDoesNotExist()
         assertEquals(0, queries)
@@ -121,7 +127,8 @@ class BillingUiTest {
         val now = System.currentTimeMillis()
         val readings = listOf("10.20", "10.45", "11.32", "11.59", "11.63", "12.47", "12.81", "14.25", "14.36", "14.85")
         val points = readings.mapIndexed { i, value ->
-            trafficPoint(BillingMetric(value, "GB"), now - (readings.lastIndex - i) * 3_600_000L, BillingMetric("25.15", "GB"))!!
+            val left = ("40.00".toBigDecimal() - value.toBigDecimal()).toPlainString()
+            trafficPoint(BillingMetric(value, "GB"), now - (readings.lastIndex - i) * 3_600_000L, BillingMetric(left, "GB"))!!
         }
         val dark = mutableStateOf(false)
         compose.setContent {
@@ -139,18 +146,70 @@ class BillingUiTest {
             }
         }
         compose.onNodeWithContentDescription("已用流量 14.85 GB", substring = true).assertExists()
+        compose.onNodeWithContentDescription("可用流量 25.15 GB", substring = true).assertExists()
         compose.onNodeWithText("月底预测").assertExists()
         compose.onNodeWithText("每天可用", substring = true).assertExists()
         preview("light")
         compose.onNodeWithTag("traffic_plot_GB").performScrollTo().performTouchInput { swipeLeft() }
         compose.onNodeWithContentDescription("已用流量 10.20 GB", substring = true).assertExists()
+        compose.onNodeWithContentDescription("可用流量 29.80 GB", substring = true).assertExists()
         compose.onNodeWithContentDescription("下一条").performScrollTo().performClick()
         compose.onNodeWithContentDescription("已用流量 10.45 GB", substring = true).assertExists()
+        compose.onNodeWithContentDescription("可用流量 29.55 GB", substring = true).assertExists()
         compose.runOnIdle { dark.value = true }
         preview("dark")
         compose.onNodeWithText("近 30 天").performScrollTo().performClick()
         compose.onNodeWithContentDescription("已用流量 14.85 GB", substring = true).assertExists()
+        compose.onNodeWithContentDescription("可用流量 25.15 GB", substring = true).assertExists()
         compose.onNodeWithText("月底预测").assertExists()
+    }
+
+    @Test fun availableTrendShowsRealZeroUnlimitedAndMissingWithoutReplacingUsedReadings() {
+        val now = System.currentTimeMillis()
+        val balances = listOf(null, BillingMetric("不限量", ""), BillingMetric("0", "GB"))
+        val points = balances.mapIndexed { index, left ->
+            trafficPoint(BillingMetric("$index", "GB"), now - (2 - index) * 60_000L, left)!!
+        }
+        compose.setContent { BillingPreviewTheme {
+            TrafficContent(TrafficHistory(account.id, points)) {}
+        } }
+        compose.onNodeWithContentDescription("可用流量 0 GB，已用流量 2 GB", substring = true).assertExists()
+        compose.onNodeWithTag("traffic_plot_GB").performScrollTo().performTouchInput { click(center) }
+        compose.onNodeWithContentDescription("可用流量 不限量，已用流量 1 GB", substring = true).assertExists()
+        compose.onNodeWithContentDescription("上一条").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("可用流量 未获取，已用流量 0 GB", substring = true).assertExists()
+    }
+
+    @Test fun chartDrawsBothLinesAndBreaksOnlyAvailableAtMissingReading() {
+        val now = System.currentTimeMillis()
+        // End before the reset when testing during the first three minutes of the month.
+        val first = java.time.Instant.ofEpochMilli(now).atZone(trafficZone).toLocalDate().withDayOfMonth(1)
+            .atStartOfDay(trafficZone).toInstant().toEpochMilli()
+        val end = if (now - first < 180_000L) first - 1 else now
+        val points = listOf("10", "9", null, "7").mapIndexed { index, left ->
+            trafficPoint(BillingMetric("$index", "GB"), end - (3 - index) * 60_000L, left?.let { BillingMetric(it, "GB") })!!
+        }
+        compose.setContent {
+            GongXiaoZhuTheme(WallpaperPreferences(themeMode = AppThemeMode.LIGHT, accentPreset = AccentPreset.BLUE)) {
+                Surface { TrafficContent(TrafficHistory(account.id, points)) {} }
+            }
+        }
+        val image = compose.onNodeWithTag("traffic_plot_GB").performScrollTo().captureToImage().asAndroidBitmap()
+        // Sample inside the segments, away from markers. Blue accent uses green for the balance.
+        fun hasLine(x: Int, top: Boolean): Boolean {
+            val mid = image.height / 2
+            return (if (top) 0 until mid else mid until image.height).any { y ->
+                val pixel = image.getPixel(x, y)
+                val green = android.graphics.Color.green(pixel)
+                val blue = android.graphics.Color.blue(pixel)
+                if (top) green - blue > 20 else blue - green > 30
+            }
+        }
+        assertTrue(hasLine(image.width / 4, top = true))
+        assertFalse(hasLine(image.width / 2, top = true))
+        assertTrue(hasLine(image.width / 2, top = false))
+        assertFalse(hasLine(image.width * 3 / 4, top = true))
+        assertTrue(hasLine(image.width * 3 / 4, top = false))
     }
 
     @Test fun forecastReplacesBothResultsAfterDeadlineAndNeverMasksRequiredHints() {
@@ -209,6 +268,7 @@ class BillingUiTest {
         compose.onNodeWithText("近 24 小时无记录", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("近 30 天").performScrollTo().performClick()
         compose.onNodeWithTag("traffic_plot_GB").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("可用流量 未获取，已用流量 0 GB", substring = true).assertExists()
         compose.runOnIdle { history.value = TrafficHistory(account.id, warning = "流量记录无法读取") }
         compose.onNodeWithText("流量记录无法读取").performScrollTo().assertIsDisplayed()
     }
