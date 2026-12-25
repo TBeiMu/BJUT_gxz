@@ -136,7 +136,7 @@ internal fun BillingScreen(state: AppUiState, modifier: Modifier, onAccounts: ()
             MetricCard("已用流量", metrics["已用流量"], AppGlyph.TREND, waiting,
                 Modifier.weight(1f).fillMaxHeight().entrance(40, fromScale = .96f),
                 onClick = openTraffic)
-            MetricCard("可用流量", metrics["可用流量"], AppGlyph.TREND, waiting,
+            MetricCard("可用流量", metrics["可用流量"], AppGlyph.TREND_DOWN, waiting,
                 Modifier.weight(1f).fillMaxHeight().entrance(40 + Motion.STAGGER, fromScale = .96f),
                 onClick = openTraffic)
         }

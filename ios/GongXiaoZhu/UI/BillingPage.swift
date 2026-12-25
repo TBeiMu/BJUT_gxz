@@ -30,7 +30,8 @@ struct BillingPage: View {
                                     Text(key).font(.subheadline).foregroundStyle(.secondary)
                                     if showsTraffic {
                                         Spacer(minLength: 0)
-                                        Image(systemName: "chart.xyaxis.line").font(.footnote).foregroundStyle(.secondary).accessibilityHidden(true)
+                                        Image(systemName: key == "可用流量" ? "chart.line.downtrend.xyaxis" : "chart.xyaxis.line")
+                                            .font(.footnote).foregroundStyle(.secondary).accessibilityHidden(true)
                                     }
                                 }
                                 ZStack(alignment: .leading) {
