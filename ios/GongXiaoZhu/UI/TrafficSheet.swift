@@ -1,5 +1,15 @@
 import SwiftUI
 
+extension AppearanceStore {
+    func availableTrafficColor(in scheme: ColorScheme) -> Color {
+        let accent = preferences.accent
+        if accent == 1 || accent == 3 {
+            return Color(hex: scheme == .dark ? 0x52CC9E : 0x1C9A68)
+        }
+        return Color(hex: scheme == .dark ? 0x83B8FF : 0x276BC0)
+    }
+}
+
 struct TrafficSheet: View {
     @Environment(AppState.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -8,14 +18,6 @@ struct TrafficSheet: View {
     @State private var hourly = true
     @State private var now = Date()
     let owner: String
-
-    private var availableColor: Color {
-        let accent = app.appearance.preferences.accent
-        if accent == 1 || accent == 3 {
-            return Color(hex: scheme == .dark ? 0x52CC9E : 0x1C9A68)
-        }
-        return Color(hex: scheme == .dark ? 0x83B8FF : 0x276BC0)
-    }
 
     private var history: TrafficHistory? {
         guard app.accountError == nil, app.accounts.defaultAccount?.trafficID == owner,
@@ -46,7 +48,7 @@ struct TrafficSheet: View {
                     if let warning = history.warning { Text(warning).foregroundStyle(.red) }
                     if !units.isEmpty {
                         TrafficReadings(days: days, units: units, hourly: hourly, now: now,
-                                        accent: app.appearance.accent, availableColor: availableColor)
+                                        accent: app.appearance.accent, availableColor: app.appearance.availableTrafficColor(in: scheme))
                             .id(hourly)
                     } else if history.warning == nil {
                         VStack(spacing: 12) {

@@ -90,6 +90,51 @@ class BillingUiTest {
         "mac":"00-11-22-33-44-55", "loginTime":"2026-01-01 10:00:00", "useTime":120,
         "downFlow":1024, "upFlow":512}]""").single()
 
+    @Test fun trafficCardsShowComplementaryWaterLevelsAndClearThemWhenThePairIsMissing() {
+        fun snapshot(used: String, left: String) = BillingSnapshot(mapOf(
+            "已用流量" to BillingMetric(used, "GB"), "可用流量" to BillingMetric(left, "GB")), emptyList())
+        val current = mutableStateOf(snapshot("14.85", "25.15"))
+        val theme = mutableStateOf(AppThemeMode.LIGHT)
+        compose.setContent {
+            GongXiaoZhuTheme(WallpaperPreferences(themeMode = theme.value)) {
+                Surface {
+                    BillingScreen(AppUiState(data = data, loading = false, billing = BillingUiState(snapshot = current.value)),
+                        Modifier, {}, {}, {})
+                }
+            }
+        }
+        fun ink(available: Boolean, x: Float = .5f, y: Float = .5f): Boolean {
+            val tag = if (available) "water_available" else "water_used"
+            val icon = compose.onNodeWithTag(tag, useUnmergedTree = true).captureToImage().asAndroidBitmap()
+            val pixel = icon.getPixel((icon.width * x).toInt(), (icon.height * y).toInt())
+            val difference = android.graphics.Color.red(pixel) - android.graphics.Color.blue(pixel)
+            return if (available) difference < -95 else difference > 95
+        }
+        for (mode in listOf(AppThemeMode.LIGHT, AppThemeMode.DARK)) {
+            compose.runOnIdle { theme.value = mode }
+            assertFalse(ink(false))
+            assertTrue(ink(true))
+            if (InstrumentationRegistry.getArguments().getString("gxzSavePreview") == "true") {
+                InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir(null)
+                    ?.resolve("water-" + mode.name + ".png")?.outputStream()?.use {
+                        compose.onNodeWithTag("billing_traffic_cards").captureToImage().asAndroidBitmap()
+                            .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+                    }
+            }
+        }
+        compose.runOnIdle { current.value = snapshot("20", "20") }
+        // The two wave crests face opposite directions, even at equal levels.
+        assertFalse(ink(false, .30f)); assertTrue(ink(false, .70f))
+        assertTrue(ink(true, .30f)); assertFalse(ink(true, .70f))
+        compose.runOnIdle { current.value = snapshot("40", "0") }
+        assertTrue(ink(false, y = .25f)); assertFalse(ink(true, y = .75f))
+        compose.runOnIdle { current.value = snapshot("40", "不限量") }
+        for (available in listOf(false, true)) {
+            assertTrue(ink(available)) // dash instead of an empty circle
+            assertFalse(ink(available, y = .75f))
+        }
+    }
+
     @Test fun offlineTrendSelectsRealAndEmptyDaysWithoutQueriesOrScrollingThePage() {
         val today = LocalDate.now(trafficZone)
         val points = listOf(6L, 1L, 0L).map { offset ->

@@ -39,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,6 +66,7 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import io.github.tbeimu.gongxiaozhu.billing.BillingMetric
 import io.github.tbeimu.gongxiaozhu.billing.BillingUiState
 import io.github.tbeimu.gongxiaozhu.billing.trafficForecast
+import io.github.tbeimu.gongxiaozhu.billing.usedTrafficFraction
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.delay
@@ -77,6 +79,7 @@ internal fun BillingScreen(state: AppUiState, modifier: Modifier, onAccounts: ()
     val enabled = !state.busy && !billing.running
     val devicesEnabled = enabled && billing.devicesActionable
     val metrics = billing.snapshot?.metrics.orEmpty()
+    val usedFraction = remember(metrics) { billing.snapshot?.usedTrafficFraction }
     var code by remember(state.data.defaultAccount?.id, billing.captcha) { mutableStateOf("") }
     var submittingQuery by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -132,19 +135,28 @@ internal fun BillingScreen(state: AppUiState, modifier: Modifier, onAccounts: ()
         BillingHeader(state.data.defaultAccount?.let { "${it.label} · ${maskUsername(it.username)}" } ?: "未添加校园网账号",
             billingStatusText(billing, owner), billing.running, Modifier.parallaxHeader(scroll))
         // The four figures arrive as a Z: left to right, then the next row.
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            MetricCard("已用流量", metrics["已用流量"], AppGlyph.TREND, waiting,
-                Modifier.weight(1f).fillMaxHeight().entrance(40, fromScale = .96f),
-                onClick = openTraffic)
-            MetricCard("可用流量", metrics["可用流量"], AppGlyph.TREND_DOWN, waiting,
-                Modifier.weight(1f).fillMaxHeight().entrance(40 + Motion.STAGGER, fromScale = .96f),
-                onClick = openTraffic)
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).testTag("billing_traffic_cards"),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            key(owner) {
+                MetricCard("已用流量", metrics["已用流量"], waiting,
+                    Modifier.weight(1f).fillMaxHeight().entrance(40, fromScale = .96f), openTraffic) {
+                    TrafficWaterIcon(usedFraction, available = false, modifier = it)
+                }
+                MetricCard("可用流量", metrics["可用流量"], waiting,
+                    Modifier.weight(1f).fillMaxHeight().entrance(40 + Motion.STAGGER, fromScale = .96f), openTraffic) {
+                    TrafficWaterIcon(usedFraction?.let { share -> 1f - share }, available = true, modifier = it)
+                }
+            }
         }
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            MetricCard("消费保护", metrics["消费保护"], AppGlyph.SHIELD, waiting,
-                Modifier.weight(1f).fillMaxHeight().entrance(40 + Motion.STAGGER * 2, fromScale = .96f))
-            MetricCard("账户余额", metrics["账户余额"], AppGlyph.COIN, waiting,
-                Modifier.weight(1f).fillMaxHeight().entrance(40 + Motion.STAGGER * 3, fromScale = .96f))
+            MetricCard("消费保护", metrics["消费保护"], waiting,
+                Modifier.weight(1f).fillMaxHeight().entrance(40 + Motion.STAGGER * 2, fromScale = .96f)) {
+                LineGlyph(AppGlyph.SHIELD, it, palette.inkFaint)
+            }
+            MetricCard("账户余额", metrics["账户余额"], waiting,
+                Modifier.weight(1f).fillMaxHeight().entrance(40 + Motion.STAGGER * 3, fromScale = .96f)) {
+                LineGlyph(AppGlyph.COIN, it, palette.inkFaint)
+            }
         }
         billing.captcha?.let { bytes ->
             val bitmap = remember(bytes) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
@@ -270,8 +282,8 @@ private fun Hint(text: String, color: Color) {
 
 /** One figure from the school: label, large value, unit. A missing value stays a dash, never a made-up zero. */
 @Composable
-private fun MetricCard(label: String, metric: BillingMetric?, glyph: AppGlyph, waiting: Boolean,
-    modifier: Modifier, onClick: (() -> Unit)? = null) {
+private fun MetricCard(label: String, metric: BillingMetric?, waiting: Boolean,
+    modifier: Modifier, onClick: (() -> Unit)? = null, icon: @Composable (Modifier) -> Unit) {
     val palette = gxz
     val valueStyle = LocalTextStyle.current.merge(MaterialTheme.typography.headlineMedium).copy(fontFeatureSettings = "tnum")
     val unitStyle = LocalTextStyle.current.merge(MaterialTheme.typography.labelMedium)
@@ -284,7 +296,7 @@ private fun MetricCard(label: String, metric: BillingMetric?, glyph: AppGlyph, w
         verticalArrangement = Arrangement.SpaceBetween) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = palette.inkSoft)
-            LineGlyph(glyph, Modifier.size(18.dp), palette.inkFaint)
+            icon(Modifier.size(18.dp))
         }
         Column(Modifier.padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             // Figures count up from zero on arrival, and from the old value after a refresh.

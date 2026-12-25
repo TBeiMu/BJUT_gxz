@@ -15,6 +15,19 @@ private val trafficUnits = setOf("B", "KB", "MB", "GB", "TB", "KiB", "MiB", "GiB
 // The decimal string is the stored fixed-point representation. Both platforms use these bounds.
 private val decimalReading = Regex("[0-9]{1,18}(?:[.][0-9]{1,12})?")
 
+private fun BillingMetric.isTrafficReading() = unit in trafficUnits && decimalReading.matches(value)
+
+/** The card pair always describes one displayed snapshot, even when it came from the cache. */
+internal val BillingSnapshot.usedTrafficFraction: Float?
+    get() {
+        val used = metrics["已用流量"] ?: return null
+        val left = metrics["可用流量"] ?: return null
+        if (used.unit != left.unit || !used.isTrafficReading() || !left.isTrafficReading()) return null
+        val amount = used.value.toDouble()
+        val total = amount + left.value.toDouble()
+        return if (total > 0) (amount / total).toFloat() else null
+    }
+
 @Serializable
 @ConsistentCopyVisibility
 data class TrafficPoint internal constructor(
@@ -34,7 +47,7 @@ data class TrafficPoint internal constructor(
 }
 
 internal fun trafficPoint(metric: BillingMetric?, at: Long, remaining: BillingMetric? = null): TrafficPoint? {
-    if (metric == null || at <= 0 || metric.unit !in trafficUnits || !decimalReading.matches(metric.value)) return null
+    if (metric == null || at <= 0 || !metric.isTrafficReading()) return null
     val day = Instant.ofEpochMilli(at).atZone(trafficZone).toLocalDate()
     val available = when {
         remaining?.value == "不限量" -> "不限量"

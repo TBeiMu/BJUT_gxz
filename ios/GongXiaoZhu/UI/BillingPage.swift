@@ -9,6 +9,7 @@ struct BillingPage: View {
     private var queryAllowed: Bool { app.network.ready && app.network.wifiAvailable && app.accounts.defaultAccount != nil && app.accountError == nil && !app.billingBusy && (app.billingCaptcha == nil || !app.billingCode.trimmed.isEmpty) }
     var body: some View {
         @Bindable var app = app
+        let usedFraction = app.billing?.usedTrafficFraction
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text("资费").font(.system(.largeTitle, design: .rounded, weight: .bold)).padding(.top, 15)
@@ -30,8 +31,8 @@ struct BillingPage: View {
                                     Text(key).font(.subheadline).foregroundStyle(.secondary)
                                     if showsTraffic {
                                         Spacer(minLength: 0)
-                                        Image(systemName: key == "可用流量" ? "chart.line.downtrend.xyaxis" : "chart.xyaxis.line")
-                                            .font(.footnote).foregroundStyle(.secondary).accessibilityHidden(true)
+                                        TrafficWaterIcon(usedFraction: usedFraction, available: key == "可用流量")
+                                            .id(trafficOwner)
                                     }
                                 }
                                 ZStack(alignment: .leading) {
@@ -75,6 +76,71 @@ struct BillingPage: View {
     }
 }
 
+
+private struct TrafficWaterIcon: View {
+    @Environment(AppState.self) private var app
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let usedFraction: Double?
+    let available: Bool
+
+    var body: some View {
+        let color = available ? app.appearance.availableTrafficColor(in: scheme) : app.appearance.accent
+        ZStack {
+            Circle().fill(color.opacity(0.07))
+            if let usedFraction {
+                let level = CGFloat(available ? 1 - usedFraction : usedFraction)
+                ZStack {
+                    TrafficWave(level: level, rear: true).fill(color.opacity(0.38))
+                    TrafficWave(level: level, rear: false).fill(color)
+                }
+                .scaleEffect(x: available ? -1 : 1, y: 1)
+                .clipShape(Circle())
+                .animation(reduceMotion ? nil : .timingCurve(0.2, 0, 0, 1, duration: 0.44), value: level)
+            } else {
+                Capsule().fill(color).frame(width: 7.4, height: 1.4)
+            }
+            Circle().stroke(color, lineWidth: 1.29)
+        }
+        .frame(width: 14.4, height: 14.4)
+        .frame(width: 18, height: 18)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct TrafficWave: Shape {
+    var level: CGFloat
+    let rear: Bool
+    var animatableData: CGFloat {
+        get { level }
+        set { level = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        guard level > 0 else { return Path() }
+        guard level < 1 else { return Path(rect) }
+        let unit = rect.width / 19.2
+        let surface = rect.maxY - level * rect.height
+        let amplitude = min(1, level * 6, (1 - level) * 6)
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.midX + (x - 12) * unit, y: surface + y * unit * amplitude)
+        }
+        var path = Path()
+        if rear {
+            path.move(to: point(0, -1))
+            path.addQuadCurve(to: point(11, -1), control: point(6, -4))
+            path.addQuadCurve(to: point(24, -3), control: point(16, 2))
+        } else {
+            path.move(to: point(0, 0.6))
+            path.addCurve(to: point(12, 0.1), control1: point(5.2, 2.6), control2: point(8.3, 2.95))
+            path.addCurve(to: point(24, -1.1), control1: point(15.7, -2.75), control2: point(19, -2.2))
+        }
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY + 3))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY + 3))
+        path.closeSubpath()
+        return path
+    }
+}
 
 private struct BillingStatusText: View {
     @Environment(AppState.self) private var app

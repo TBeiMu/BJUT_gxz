@@ -1,5 +1,17 @@
 import Foundation
 
+extension BillingSnapshot {
+    var usedTrafficFraction: Double? {
+        let used = metric("已用流量")
+        let left = metric("可用流量")
+        guard used.unit == left.unit, TrafficPoint.units.contains(used.unit),
+              TrafficPoint.decimal(used.value), TrafficPoint.decimal(left.value),
+              let amount = Double(used.value), let remaining = Double(left.value) else { return nil }
+        let total = amount + remaining
+        return total > 0 ? amount / total : nil
+    }
+}
+
 struct TrafficPoint: Codable, Equatable, Sendable {
     let day: String
     let at: Date
@@ -20,13 +32,14 @@ struct TrafficPoint: Codable, Equatable, Sendable {
     }
     static let dayLength: TimeInterval = 86_400
     static let recentLimit = 1440
+    static let units: Set<String> = ["B", "KB", "MB", "GB", "TB", "KiB", "MiB", "GiB", "TiB"]
     static func decimal(_ text: String) -> Bool {
         text.range(of: #"\A[0-9]{1,18}(?:[.][0-9]{1,12})?\z"#, options: .regularExpression) != nil &&
             Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")) != nil
     }
     var valid: Bool {
         guard at.timeIntervalSince1970 > 0, at.timeIntervalSince1970.isFinite,
-              ["B", "KB", "MB", "GB", "TB", "KiB", "MiB", "GiB", "TiB"].contains(unit),
+              Self.units.contains(unit),
               Self.decimal(value), available.map({ $0 == "不限量" || Self.decimal($0) }) ?? true else { return false }
         return day == ShanghaiClock.day(at)
     }

@@ -31,6 +31,31 @@ internal class TrafficFixture {
 }
 
 class TrafficHistoryTest {
+    private fun share(used: String, left: String, unit: String = "GB", leftUnit: String = unit) = BillingSnapshot(
+        mapOf("已用流量" to BillingMetric(used, unit), "可用流量" to BillingMetric(left, leftUnit)), emptyList()
+    ).usedTrafficFraction
+
+    @Test fun cardLevelsUseOnlyTheTwoDisplayedReadingsIncludingRealZero() {
+        assertEquals(.37125f, share("14.85", "25.15")!!, .000001f)
+        assertEquals(.25f, share("0.000000000001", "0.000000000003", "MiB")!!, .000001f)
+        assertEquals(.5f, share("999999999999999999", "999999999999999999", "B")!!, .000001f)
+        assertEquals(0f, share("0", "1.75"))
+        assertEquals(1f, share("1.75", "0.0"))
+    }
+
+    @Test fun missingOrIncomparableReadingsDoNotImplyAnEmptyOrFullCard() {
+        assertNull(share("0", "0.0"))
+        assertNull(share("1", "512", "GB", "MB"))
+        assertNull(share("1", "1", "Mb/s"))
+        for (text in listOf("不限量", "未获取", "", "-1", "NaN", "2E6", "0.0000000000001")) {
+            assertNull(share(text, "1"))
+            assertNull(share("1", text))
+        }
+        for (key in listOf("可用流量", "已用流量")) {
+            assertNull(BillingSnapshot(mapOf(key to BillingMetric("1", "GB")), emptyList()).usedTrafficFraction)
+        }
+    }
+
     @Test fun sameDayGapAndRecoveryKeepLastReadingAndDetectIntradayDrop() = with(TrafficFixture()) {
         val input = listOf(point(17, "100"), point(17, "120", 23), point(18, "150", 1), point(20, "210"),
             point(21, "10"), point(21, "230", 20))

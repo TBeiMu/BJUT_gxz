@@ -140,7 +140,7 @@ private fun ForecastCard(forecast: TrafficForecast) {
     }
 }
 
-private val GxzPalette.availableColor: Color get() {
+internal val GxzPalette.availableColor: Color get() {
     val blue = accentColors(AccentPreset.BLUE, dark).first
     return if (accent == blue || accent == accentColors(AccentPreset.VIOLET, dark).first) positive else blue
 }
